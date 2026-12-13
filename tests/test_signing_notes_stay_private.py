@@ -11,6 +11,8 @@ import importlib.util
 import subprocess
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 SYNC = ROOT / "tools" / "prepare-public-repo.py"
 
@@ -51,7 +53,12 @@ def test_the_notes_exist_and_none_slip_through():
     # the family, this goes red instead of becoming an empty loop.
     skip = _sync_module().should_skip
     notes = [p for p in _repo_files() if "signpath" in p.name.lower()]
-    assert any(p.name == "SIGNPATH-APPLICATION.md" for p in notes), \
-        "SIGNPATH-APPLICATION.md not found; keep signing notes named SIGNPATH-*"
     leaked = [str(p) for p in notes if not skip(p)]
     assert not leaked, f"signing notes that would be published: {leaked}"
+    if not (ROOT / "CLAUDE.md").exists():
+        # The public repository: the sync leaves out CLAUDE.md as it leaves out
+        # the notes, so the notes are absent there by design and that is the
+        # tree CI runs on. The existence check belongs to the working repo.
+        pytest.skip("public tree: the signing notes are excluded from it by design")
+    assert any(p.name == "SIGNPATH-APPLICATION.md" for p in notes), \
+        "SIGNPATH-APPLICATION.md not found; keep signing notes named SIGNPATH-*"
