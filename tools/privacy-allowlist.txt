@@ -59,3 +59,8 @@ github\.com/jasoncheng
 # server name. The generator writes the licence page's RTF, so these literals
 # have to stay.
 out\.append\("\\\\par
+
+# --- 規格書章節編號 --------------------------------------------------------
+# NVM Express 規格的章節號（5.14.1.2 = SMART / Health Information Log）
+# 長得跟 IPv4 一樣。只比對前面寫著 section 的那幾行，不放過真的位址。
+section 5\.14\.1\.2

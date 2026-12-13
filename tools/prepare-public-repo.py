@@ -51,6 +51,12 @@ NEVER_PUBLISH = {
     # over the thing everything else exists to protect.
     ".privacy-secrets",
 }
+# Matched on the start of the file name, case-insensitively, rather than listed
+# file by file. A sibling project kept its code-signing notes out of its public
+# repository with a per-file list; the next notes file in the same folder was not
+# on it and was public for four days, Organization ID included, while that ID was
+# held as a CI secret. Every file of a family has to fall under one rule.
+NEVER_PUBLISH_PREFIX = ("signpath-",)   # code-signing application and correspondence
 NEVER_PUBLISH_DIRS = {"reports", "state", "logs", ".venv", "build", "dist",
                       "__pycache__", ".pytest_cache", ".git"}
 NEVER_PUBLISH_SUFFIX = {".log", ".msi", ".exe", ".pem", ".key", ".pfx",
@@ -67,6 +73,8 @@ KEEP_README_ONLY = {"build", "dist"}
 def should_skip(rel: Path) -> str | None:
     if rel.name in NEVER_PUBLISH:
         return f"excluded by name: {rel.name}"
+    if rel.name.lower().startswith(NEVER_PUBLISH_PREFIX):
+        return f"excluded by name prefix: {rel.name}"
     if rel.suffix.lower() in NEVER_PUBLISH_SUFFIX:
         return f"excluded by suffix: {rel.suffix}"
     for part in rel.parts:

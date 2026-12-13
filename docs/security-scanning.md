@@ -5,8 +5,7 @@ description: Security scanning toolchain and the report a review will accept
 ---
 
 [← All documentation](https://jasoncheng7115.github.io/jt-snmpd/) ·
-**English** | [繁體中文](https://jasoncheng7115.github.io/jt-snmpd/security-scanning_zh-TW.html)
-
+**English** | [繁體中文](https://jasoncheng7115.github.io/jt-snmpd/security-scanning_zh-TW.html) | [日本語](https://jasoncheng7115.github.io/jt-snmpd/security-scanning_ja.html)
 # Security scanning toolchain and reports
 
 | Item | Value |

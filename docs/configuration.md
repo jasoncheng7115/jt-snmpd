@@ -5,8 +5,7 @@ description: Changing the community, networks and SNMPv3 accounts after installa
 ---
 
 [← All documentation](https://jasoncheng7115.github.io/jt-snmpd/) ·
-**English** | [繁體中文](https://jasoncheng7115.github.io/jt-snmpd/configuration_zh-TW.html)
-
+**English** | [繁體中文](https://jasoncheng7115.github.io/jt-snmpd/configuration_zh-TW.html) | [日本語](https://jasoncheng7115.github.io/jt-snmpd/configuration_ja.html)
 # Changing settings after installation
 
 Every value the installer asked for can be changed afterwards without

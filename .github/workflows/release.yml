@@ -110,10 +110,23 @@ jobs:
           wix extension list -g
 
       - name: Build the MSI
+        # Once per language. The wizard's strings come from packaging\wix\<culture>.wxl
+        # and the MSI's ProductLanguage is set to match, so the two artefacts are
+        # separate installers rather than one installer with a transform: a person
+        # who double-clicks gets their own language without being told to pass
+        # anything on a command line.
+        #
+        # English keeps the unsuffixed file name. Every install instruction, GPO
+        # package and download link already written points at it.
         shell: pwsh
         run: |
           $env:PATH = "$env:USERPROFILE\.dotnet\tools;$env:PATH"
-          $out = .\packaging\build-msi.ps1 2>&1 | Out-String
+          $out = ""
+          foreach ($culture in @("en-us", "ja-jp")) {
+            Write-Host "=== building $culture ==="
+            $out += .\packaging\build-msi.ps1 -Culture $culture 2>&1 | Out-String
+            if ($LASTEXITCODE -ne 0) { break }
+          }
           Write-Host $out
           if ($LASTEXITCODE -ne 0) {
             # WiX errors take the form WIXnnnn; the build script's own failures
@@ -131,13 +144,26 @@ jobs:
           }
 
       - name: Generate SHA-256
+        # Named explicitly, one per language. This used to take
+        # `Get-ChildItem ... | Select-Object -First 1`, which with two MSIs in
+        # dist\ would hash whichever the filesystem happened to return first and
+        # publish it under the other one's name.
         shell: pwsh
         run: |
-          $msi = Get-ChildItem dist\jt-snmpd-*-x64.msi | Select-Object -First 1
-          $h = (Get-FileHash $msi.FullName -Algorithm SHA256).Hash.ToLower()
-          "$h  $($msi.Name)" | Out-File "$($msi.FullName).sha256" -Encoding ascii
-          Write-Host "SHA256 $h"
-          "MSI_PATH=$($msi.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append
+          $paths = @()
+          foreach ($name in @("jt-snmpd-$env:VERSION-x64.msi", "jt-snmpd-$env:VERSION-ja-x64.msi")) {
+            $msi = Join-Path "dist" $name
+            if (-not (Test-Path $msi)) {
+              Write-Host "::error::$name was not produced"
+              exit 1
+            }
+            $h = (Get-FileHash $msi -Algorithm SHA256).Hash.ToLower()
+            "$h  $name" | Out-File "$msi.sha256" -Encoding ascii
+            Write-Host "SHA256 $h  $name"
+            $paths += (Resolve-Path $msi).Path
+          }
+          "MSI_PATH=$($paths[0])" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "MSI_JA_PATH=$($paths[1])" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       - name: Compose the release notes
         # English first, Traditional Chinese second: this project ships
@@ -150,6 +176,7 @@ jobs:
           $repo = "${{ github.repository }}"
           $pages = "https://jasoncheng7115.github.io/jt-snmpd/"
           $msi = "jt-snmpd-$env:VERSION-x64.msi"
+          $msiJa = "jt-snmpd-$env:VERSION-ja-x64.msi"
           $body = @()
           $body += "A read-only SNMP agent that serves Windows host metrics to LibreNMS through standard MIBs."
           $body += ""
@@ -166,6 +193,8 @@ jobs:
           $body += ""
           $body += "The installer is fully self-contained and downloads nothing. The built-in Windows SNMP Service is not a prerequisite: supply a community and that is all it needs. If one is already running, the installer carries over its community, sysContact and sysLocation, then disables it (disabled, not removed) and restores it on uninstall."
           $body += ""
+          $body += "``$msiJa`` is the same installer with a Japanese installation wizard; everything it installs is identical. Use either one."
+          $body += ""
           $body += "> **This installer is not Authenticode signed**, so SmartScreen will warn on a double-click and the UAC prompt will show an unknown publisher. Verify the SHA-256 above instead, and see [Code signing](https://jasoncheng7115.github.io/jt-snmpd/code-signing.html) for WDAC/AppLocker environments."
           $body += ""
           $body += "Full changes: [CHANGELOG.md](https://github.com/$repo/blob/main/CHANGELOG.md)"
@@ -180,9 +209,17 @@ jobs:
           $body += ""
           $body += "安裝檔把需要的東西全部包在裡面，安裝過程不上網下載任何東西。不需要事先安裝 Windows 內建的 SNMP Service，填上 community 就能用。機器上如果已經有內建服務在跑，安裝程式會沿用它的 community、sysContact 與 sysLocation，然後將它停用（停用，不移除），並在解除安裝時自動還原。"
           $body += ""
+          $body += "``$msiJa`` 是同一個安裝檔，只是安裝精靈為日文，安裝的內容完全相同，兩個擇一使用即可。"
+          $body += ""
           $body += "> **本安裝檔未經 Authenticode 簽章**，因此點兩下安裝時 SmartScreen 會出現警告，UAC 提示的發行者會顯示為「不明」。請改以上方的 SHA-256 驗證；WDAC / AppLocker 環境請見[程式碼簽章](https://jasoncheng7115.github.io/jt-snmpd/code-signing_zh-TW.html)。"
           $body += ""
           $body += "完整變更請見 [CHANGELOG_zh-TW.md](https://github.com/$repo/blob/main/CHANGELOG_zh-TW.md)。"
+          $body += ""
+          $body += "---"
+          $body += ""
+          $body += "## 日本語"
+          $body += ""
+          $body += "インストールウィザードが日本語の ``$msiJa`` を用意しています（インストールされる内容は同じです）。日本語のドキュメントは翻訳で、母語話者の校閲を受けていません。記述が食い違う場合は英語版を正とします。**[ドキュメント]($pages)**"
           $body -join "`n" | Out-File RELEASE_NOTES.md -Encoding utf8
 
       - name: Create the Release and upload assets
@@ -194,6 +231,7 @@ jobs:
                  else { '${{ inputs.tag }}' }
           gh release create $tag `
             "$env:MSI_PATH" "$env:MSI_PATH.sha256" `
+            "$env:MSI_JA_PATH" "$env:MSI_JA_PATH.sha256" `
             --title "jt-snmpd $tag" `
             --notes-file RELEASE_NOTES.md `
             --verify-tag

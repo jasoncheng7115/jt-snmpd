@@ -36,7 +36,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 WXS = ROOT / "packaging" / "wix" / "jt-snmpd.wxs"
-CONFIGURE = ROOT / "packaging" / "msi-configure.ps1"
+CONFIGURE = ROOT / "deploy" / "installcfg.py"
 
 NS = {"w": "http://wixtoolset.org/schemas/v4/wxs"}
 
@@ -240,21 +240,46 @@ def test_optional_checkbox_property_stays_settable_from_the_command_line():
 def test_configure_script_treats_anything_but_one_as_disable():
     """The script side of the same contract: only "1" keeps the service."""
     body = CONFIGURE.read_text(encoding="utf-8")
-    assert "$KeepMsSnmp -ne '1'" in body, (
-        "the configure script no longer keys off an exact \"1\"; with the "
+    assert body.count('opts.keep_ms_snmp != "1"') == 1 and 'keep_ms_snmp != "1"' in body, (
+        "the configure step no longer keys off an exact \"1\"; with the "
         "property now defaulting to empty, a truthiness test would read \"\" "
         "and \"0\" differently from each other")
 
 
 def test_dialog_titles_match_the_rest_of_the_wizard():
-    """Our pages must not announce a different product from WixUI's pages."""
+    """Our pages must not announce a different product from WixUI's pages.
+
+    The literal moved into the localisation files with the Japanese wizard, so
+    the title is resolved through them and checked for every culture: a title
+    bar that changes language mid-wizard is the same defect as one that changes
+    product.
+    """
+    from xml.etree import ElementTree
+
+    wixwl = Path(__file__).resolve().parents[1] / "packaging" / "wix"
+    ns = {"wxl": "http://wixtoolset.org/schemas/v4/wxl"}
+
     titles = {d.get("Id"): d.get("Title") for d in TREE.iter(f"{{{NS['w']}}}Dialog")}
     assert titles, "no dialogs found"
     for dlg, title in titles.items():
-        assert title == "jt-snmpd Setup", (
-            f"{dlg} has title {title!r}; WixUI's own pages use "
-            "\"jt-snmpd Setup\" and the title bar changing mid-wizard "
-            "reads as a different program")
+        assert title == "!(loc.JtSetupTitle)", (
+            f"{dlg} has title {title!r}; it must come from the localisation "
+            "files so every language names the same product")
+
+    for culture in ("en-us", "ja-jp"):
+        root = ElementTree.parse(wixwl / f"{culture}.wxl").getroot()
+        strings = {e.attrib["Id"]: e.attrib.get("Value", "")
+                   for e in root.findall("wxl:String", ns)}
+        title = strings["JtSetupTitle"]
+        assert "[ProductName]" in title, (
+            f"{culture}: {title!r} hardcodes the product name; WixUI's own pages "
+            "substitute [ProductName] and ours have to match them")
+    en = ElementTree.parse(wixwl / "en-us.wxl").getroot()
+    en_title = {e.attrib["Id"]: e.attrib.get("Value", "")
+                for e in en.findall("wxl:String", ns)}["JtSetupTitle"]
+    assert en_title == "[ProductName] Setup", (
+        "WixUI's English pages title themselves \"[ProductName] Setup\"; the "
+        "title bar changing mid-wizard reads as a different program")
 
 
 def test_the_lifecycle_script_looks_for_the_right_product_name():
@@ -381,18 +406,14 @@ def test_configure_script_fails_closed_on_empty_networks():
     host on the network, which is the failure this project exists to avoid.
     """
     body = CONFIGURE.read_text(encoding="utf-8")
-    checks = [m.start() for m in re.finditer(r"\$nets\.Count\s*-eq\s*0", body)]
-    assert checks, "the configure script no longer checks for an empty network list"
-    # There is more than one such test now: the earlier ones choose where the
-    # networks come from, and only the last one is the backstop. Anchoring on the
-    # first match made this pass or fail on the order of unrelated branches.
-    tail = body[checks[-1]:checks[-1] + 400]
-    assert "exit 1" in tail, \
+    fn = body[body.index("def configure("):]
+    i = fn.index("nets = decide_networks(")
+    guard = fn.index("if not nets:", i)
+    assert "return 1" in fn[guard:guard + 300], \
         "an empty network list must abort the install, not continue"
-    # The backstop has to be the final word: nothing may assign to $nets after it.
-    assert "$nets +=" not in body[checks[-1]:] and "$nets =" not in body[checks[-1]:], \
+    # The backstop has to be the final word: nothing may assign to nets after it.
+    assert not re.search(r"^\s+nets\s*=", fn[guard:], re.M), \
         "something still sets the networks after the check that guards them"
-
 
 # ------------------------------------------------- the "Files in use" dialog
 #
@@ -403,7 +424,7 @@ def test_configure_script_fails_closed_on_empty_networks():
 #                       someone's back while they are watching it.
 #   silent install      there is nobody to ask, so Windows Installer shuts the
 #                       agent down, installs, and starts it again by itself —
-#                       and msi-configure.ps1 records that it happened, because
+#                       and the configure step records that it happened, because
 #                       the msiexec log which otherwise records it only exists
 #                       if somebody passed /l*v, which GPO deployment does not.
 #
@@ -457,12 +478,13 @@ def test_the_installer_records_which_mode_it_ran_in():
         "added at 14:08:38.528 and deleted 165 ms later, and reading it made "
         "the log contradict msiexec's own")
 
-    cfg = (ROOT / "packaging" / "msi-configure.ps1").read_text(encoding="utf-8")
-    assert "installation mode:" in cfg, "the mode has to reach our own log"
+    cfg = CONFIGURE.read_text(encoding="utf-8")
+    assert 'f"installation mode: {ui_level_name(opts.ui_level)}"' in cfg, \
+        "the mode has to reach our own log"
     for level in ('"2"', '"5"'):
         assert level in cfg, f"UI level {level} has to be distinguished"
-    assert "$RestartManagerKey" not in cfg, (
-        "the script must not take a value it cannot rely on")
+    assert "RestartManager" not in cfg.split('"""', 2)[2].replace("Restart Manager", ""), (
+        "the configure step must not take a value it cannot rely on")
 
 
 def test_a_repair_is_not_blocked_by_the_launch_condition():

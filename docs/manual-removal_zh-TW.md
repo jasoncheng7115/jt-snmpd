@@ -5,8 +5,7 @@ description: What to do when the installer cannot install, upgrade or uninstall
 ---
 
 [← 回到說明文件首頁](https://jasoncheng7115.github.io/jt-snmpd/) ·
-[English](https://jasoncheng7115.github.io/jt-snmpd/manual-removal.html) | **繁體中文**
-
+[English](https://jasoncheng7115.github.io/jt-snmpd/manual-removal.html) | **繁體中文** | [日本語](https://jasoncheng7115.github.io/jt-snmpd/manual-removal_ja.html)
 # 安裝程式走不完的時候
 
 MSI 本來就該自己處理安裝、升級與解除安裝，在生命週期測試裡它也做到了。

@@ -33,7 +33,7 @@
            Manufacturer="Jason Tools"
            Version="$(var.ProductVersion)"
            UpgradeCode="7B3E9C24-5A61-4F8D-9E27-1C4A8B6D3F50"
-           Language="1033"
+           Language="$(var.ProductLanguage)"
            Codepage="65001"
            InstallerVersion="500"
            Scope="perMachine"
@@ -44,16 +44,16 @@
          before the new files are copied, avoiding the classic MSI trap where
          removing the old version deletes the new files along with it. -->
     <MajorUpgrade AllowSameVersionUpgrades="yes"
-                  DowngradeErrorMessage="A newer version of jt-snmpd is already installed."
+                  DowngradeErrorMessage="!(loc.JtDowngradeError)"
                   Schedule="afterInstallInitialize" />
 
     <MediaTemplate EmbedCab="yes" />
 
     <!-- Platform and OS version requirements  -->
     <Launch Condition="VersionNT >= 603"
-            Message="Windows 10 / Server 2016 or newer is required." />
+            Message="!(loc.JtRequireOs)" />
     <Launch Condition="Privileged"
-            Message="Installing jt-snmpd requires administrator rights." />
+            Message="!(loc.JtRequireAdmin)" />
 
     <!-- The management networks are mandatory. Deny by default, never Any/Any.
          Without them the installation stops rather than quietly opening the agent
@@ -87,7 +87,7 @@
          configure script's own empty-list backstop still aborts if nothing can
          be found. -->
     <Launch Condition="MANAGEMENTNETWORKS OR REMOVE OR Installed OR WIX_UPGRADE_DETECTED OR UILevel &gt; 4"
-            Message="The management networks must be specified, for example: msiexec /i jt-snmpd.msi /qn MANAGEMENTNETWORKS=10.0.0.0/24" />
+            Message="!(loc.JtRequireNetworks)" />
 
     <!-- The community is optional; without it the installer tries to migrate one
          from the built-in SNMP service.
@@ -147,31 +147,29 @@
     </Feature>
 
     <!-- ============ Custom actions ============
-         The sequence deliberately mirrors install.ps1 so the two behave
-         identically. PowerShell is invoked with -ExecutionPolicy Bypass because
-         the execution policy on target machines is commonly Restricted — which is
-         the default on Windows 11. -->
+         Both run the installed jt-snmpd.exe itself (deploy\installcfg.py).
 
-    <!-- [INSTALLFOLDER] expands **with a trailing backslash**
-         ("C:\Program Files\jt-snmpd\"). Writing &quot;[INSTALLFOLDER]&quot;
-         directly lets that backslash escape the closing quote,
-         so PowerShell receives a path with a stray quote in it:
-             cannot find C:\Program Files\jt-snmpd"\jt-snmpd.exe
-         A classic MSI trap, and one this hit. The fix is to assemble the full
-         script path first, after which the argument needs no directory. -->
-    <!-- This must come **after** CostFinalize: directory properties such as
-         INSTALLFOLDER are only resolved to real paths there. Placed earlier, the
-         value comes out as a bare file name with no directory (measured:
-         CONFIGSCRIPT = "msi-configure.ps1"), and the custom action cannot find
-         the script. -->
-    <SetProperty Id="CONFIGSCRIPT" Value="[INSTALLFOLDER]msi-configure.ps1"
-                 After="CostFinalize" Sequence="execute" />
+         Until 1.1.3 these started powershell.exe -ExecutionPolicy Bypass on
+         msi-configure.ps1. That command line is the most common shape of a
+         malicious installer, and the script then stopped and disabled a Windows
+         service, added inbound firewall rules and reset an ACL: all necessary,
+         and together exactly what behavioural antivirus is trained to stop.
+         Avast blocked it as IDP.Generic on a customer machine. The same work
+         now goes through the Win32 API from the program being installed, with
+         no child process at all, and there is one binary to sign instead of a
+         binary and a script.
+
+         [INSTALLFOLDER] expands with a trailing backslash, so it must never be
+         written directly in front of a closing quote ("[INSTALLFOLDER]" makes
+         the backslash escape the quote). Here the file name follows it, which is
+         safe. Every value is passed as "name=value" in one quoted argument, so
+         a community that begins with "-" is still a value, not an option. -->
 
     <!-- Install: copy the built-in SNMP settings, disable it, write the config,
          set the ACL, register the service, add firewall rules, start it, and run
          the loopback health check -->
     <SetProperty Id="ConfigureAgent"
-                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -ExecutionPolicy Bypass -NoProfile -NonInteractive -File &quot;[CONFIGSCRIPT]&quot; -ManagementNetworks &quot;[MANAGEMENTNETWORKS]&quot; -Community &quot;[COMMUNITY]&quot; -KeepMsSnmp &quot;[KEEPMSSNMP]&quot; -UILevel &quot;[UILevel]&quot;"
+                 Value="&quot;[INSTALLFOLDER]jt-snmpd.exe&quot; configure &quot;--management-networks=[MANAGEMENTNETWORKS]&quot; &quot;--community=[COMMUNITY]&quot; &quot;--keep-ms-snmp=[KEEPMSSNMP]&quot; &quot;--ui-level=[UILevel]&quot;"
                  Before="ConfigureAgent"
                  Sequence="execute" />
     <CustomAction Id="ConfigureAgent"
@@ -184,7 +182,7 @@
     <!-- Uninstall: stop the service, remove the firewall rules, restore the
          built-in SNMP service -->
     <SetProperty Id="UnconfigureAgent"
-                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -ExecutionPolicy Bypass -NoProfile -NonInteractive -File &quot;[CONFIGSCRIPT]&quot; -Uninstall -Purge &quot;[PURGE]&quot;"
+                 Value="&quot;[INSTALLFOLDER]jt-snmpd.exe&quot; unconfigure &quot;--purge=[PURGE]&quot;"
                  Before="UnconfigureAgent"
                  Sequence="execute" />
     <CustomAction Id="UnconfigureAgent"
@@ -252,13 +250,13 @@
          the same defect as rate_pps and v3_only being live but invisible, which
          1.1.1 fixed for the configuration file and left standing here. -->
     <Property Id="WIXUI_EXITDIALOGOPTIONALTEXT"
-              Value="SNMPv2c is ready to use. SNMPv3 (SHA-256 + AES-128, authPriv) is supported and is set up after installation, because a passphrase must never be passed to an installer: run &quot;jt-snmpd.exe user add librenms&quot; from the installation folder, then restart the service. Full instructions: https://jasoncheng7115.github.io/jt-snmpd/snmpv3.html" />
+              Value="!(loc.JtExitDialogText)" />
 
     <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER" />
     <UI>
-      <Dialog Id="JtSettingsDlg" Width="370" Height="270" Title="jt-snmpd Setup">
+      <Dialog Id="JtSettingsDlg" Width="370" Height="270" Title="!(loc.JtSetupTitle)">
         <Control Id="Title" Type="Text" X="15" Y="6" Width="200" Height="15"
-                 Transparent="yes" NoPrefix="yes" Text="{\WixUI_Font_Title}Monitoring settings" />
+                 Transparent="yes" NoPrefix="yes" Text="{\WixUI_Font_Title}!(loc.JtSettingsTitle)" />
         <!-- Width has to stop short of the banner icon. The banner bitmap is 370
              dialog units wide and the icon occupies roughly the last 40, so text
              may run to about unit 325. At Width=330 this description reached
@@ -267,31 +265,31 @@
              visible gap and still fits the text in two lines. -->
         <Control Id="Description" Type="Text" X="25" Y="23" Width="285" Height="20"
                  Transparent="yes" NoPrefix="yes"
-                 Text="These two decide who may query this host. Both can be changed afterwards in config.json." />
+                 Text="!(loc.JtSettingsDescription)" />
         <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44"
                  TabSkip="no" Text="!(loc.InstallDirDlgBannerBitmap)" />
         <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
         <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
 
         <Control Id="NetLabel" Type="Text" X="20" Y="60" Width="330" Height="12"
-                 NoPrefix="yes" Text="Management networks (required)" />
+                 NoPrefix="yes" Text="!(loc.JtNetLabel)" />
         <Control Id="NetHint" Type="Text" X="20" Y="73" Width="330" Height="20"
                  NoPrefix="yes"
-                 Text="Only these sources may query the agent, for example 10.0.0.0/24. Separate several with commas." />
+                 Text="!(loc.JtNetHint)" />
         <Control Id="NetEdit" Type="Edit" X="20" Y="94" Width="330" Height="17"
                  Property="MANAGEMENTNETWORKS" Indirect="no" />
 
         <Control Id="CommLabel" Type="Text" X="20" Y="122" Width="330" Height="12"
-                 NoPrefix="yes" Text="Community string (required)" />
+                 NoPrefix="yes" Text="!(loc.JtCommLabel)" />
         <Control Id="CommHint" Type="Text" X="20" Y="135" Width="330" Height="20"
                  NoPrefix="yes"
-                 Text="Equivalent to a read-only password. Left blank, the installer tries to carry one over from the built-in Windows SNMP service." />
+                 Text="!(loc.JtCommHint)" />
         <Control Id="CommEdit" Type="Edit" X="20" Y="156" Width="330" Height="17"
                  Property="COMMUNITY" Indirect="no" />
 
         <Control Id="KeepMs" Type="CheckBox" X="20" Y="186" Width="330" Height="17"
                  Property="KEEPMSSNMP" CheckBoxValue="1"
-                 Text="Keep the built-in Windows SNMP Service (by default it is disabled and restored on uninstall)" />
+                 Text="!(loc.JtKeepMs)" />
 
         <!-- This page is where the reader is deciding who may query the host, so
              it is where the absence of SNMPv3 is most likely to be read as "not
@@ -299,7 +297,7 @@
              the checkbox at 186 and the bottom line at 234. -->
         <Control Id="V3Hint" Type="Text" X="20" Y="210" Width="330" Height="20"
                  NoPrefix="yes"
-                 Text="SNMPv3 is also supported. It is not asked for here because a passphrase would end up in the installer log; it is set up after installation with jt-snmpd.exe user add." />
+                 Text="!(loc.JtV3Hint)" />
 
         <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17"
                  Text="!(loc.WixUIBack)">
@@ -325,11 +323,11 @@
         </Control>
       </Dialog>
 
-      <Dialog Id="JtNeedNetworksDlg" Width="260" Height="85" Title="jt-snmpd Setup"
+      <Dialog Id="JtNeedNetworksDlg" Width="260" Height="85" Title="!(loc.JtSetupTitle)"
               NoMinimize="yes">
         <Control Id="Text" Type="Text" X="20" Y="15" Width="220" Height="40"
                  NoPrefix="yes"
-                 Text="Please enter the management networks. Without them the agent answers local queries only, which means it is installed but not monitoring." />
+                 Text="!(loc.JtNeedNetworksText)" />
         <Control Id="OK" Type="PushButton" X="100" Y="60" Width="56" Height="17"
                  Default="yes" Cancel="yes" Text="!(loc.WixUIOK)">
           <Publish Event="EndDialog" Value="Return" />

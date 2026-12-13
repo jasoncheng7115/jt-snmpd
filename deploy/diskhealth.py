@@ -37,18 +37,24 @@ from __future__ import annotations
 
 import ctypes
 import struct
+import sys
 from ctypes import wintypes
 
-_k32 = ctypes.WinDLL("kernel32", use_last_error=True)
-_k32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
-                             ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p]
-_k32.CreateFileW.restype = ctypes.c_void_p
-_k32.DeviceIoControl.argtypes = [ctypes.c_void_p, wintypes.DWORD, ctypes.c_void_p,
-                                 wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD,
-                                 ctypes.POINTER(wintypes.DWORD), ctypes.c_void_p]
-_k32.DeviceIoControl.restype = wintypes.BOOL
-_k32.CloseHandle.argtypes = [ctypes.c_void_p]
-_k32.CloseHandle.restype = wintypes.BOOL
+# Only on Windows: the parsers below are pure and are tested on Linux, which
+# cannot load kernel32.
+if sys.platform == "win32":  # pragma: no cover - only runs on Windows
+    _k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    _k32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+                                 ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p]
+    _k32.CreateFileW.restype = ctypes.c_void_p
+    _k32.DeviceIoControl.argtypes = [ctypes.c_void_p, wintypes.DWORD, ctypes.c_void_p,
+                                     wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD,
+                                     ctypes.POINTER(wintypes.DWORD), ctypes.c_void_p]
+    _k32.DeviceIoControl.restype = wintypes.BOOL
+    _k32.CloseHandle.argtypes = [ctypes.c_void_p]
+    _k32.CloseHandle.restype = wintypes.BOOL
+else:
+    _k32 = None
 
 INVALID_HANDLE = ctypes.c_void_p(-1).value
 GENERIC_READ = 0x80000000
@@ -189,10 +195,81 @@ class _STORAGE_PROTOCOL_DATA_DESCRIPTOR(ctypes.Structure):
                 ("ProtocolSpecificData", _STORAGE_PROTOCOL_SPECIFIC_DATA)]
 
 
+# The descriptor in front of the protocol data: Version and Size (8 bytes), then
+# STORAGE_PROTOCOL_SPECIFIC_DATA. **ProtocolDataOffset counts from the start of
+# STORAGE_PROTOCOL_SPECIFIC_DATA, not from the start of the buffer** -- Microsoft's
+# own sample adds it to &ProtocolSpecificData. Up to 1.1.3 this added it to the
+# buffer, so every field was read 8 bytes early: the composite temperature came
+# out as 0 and was dropped, Percentage Used read 0 on a drive at 10 %, and power
+# on hours came out multiplied by 2**64. Measured on a WD SN740 (2026-11-03); it
+# went unseen because every machine with real sensors until then had a SATA disk.
+_PSD_START = 8
+NVME_LOG_LEN = 512
+
+
+# STORAGE_PROTOCOL_SPECIFIC_DATA as Windows lays it out: ten 32-bit fields.
+# Unpacked with struct rather than through the ctypes class, whose DWORDs are
+# 8 bytes wide anywhere but Windows, so the parser is the same everywhere it is
+# tested. OFFSET and LENGTH are fields 5 and 6.
+_PSD = struct.Struct("<iIIIIIIIII")
+
+
+def nvme_log_from_descriptor(buf: bytes) -> bytes | None:
+    """The 512-byte log page out of a STORAGE_PROTOCOL_DATA_DESCRIPTOR, or None.
+
+    Pure, and hostile-input safe: offset and length come from the buffer
+    itself, which the driver filled in."""
+    hdr = _PSD_START + _PSD.size
+    if len(buf) < hdr:
+        return None
+    fields = _PSD.unpack_from(buf, _PSD_START)
+    offset, length = fields[4], fields[5]
+    if length < NVME_LOG_LEN or offset < _PSD.size:
+        return None
+    start = _PSD_START + offset
+    if start + NVME_LOG_LEN > len(buf):
+        return None
+    return bytes(buf[start:start + NVME_LOG_LEN])
+
+
+def parse_nvme_health_log(log: bytes) -> dict:
+    """NVMe SMART / Health Information Log (log page 0x02), NVM Express 1.4
+    section 5.14.1.2. Pure; offsets are the specification's:
+
+        0 critical warning        1-2 composite temperature (kelvin)
+        3 available spare (%)     4 available spare threshold (%)
+        5 percentage used         128-143 power on hours
+        144-159 unsafe shutdowns  160-175 media and data integrity errors
+        176-191 number of error information log entries
+
+    unsafe_shutdowns and media_errors used to be read at 160 and 176, one field
+    late each."""
+    if len(log) < NVME_LOG_LEN:
+        return {}
+    u128 = lambda a: int.from_bytes(log[a:a + 16], "little")  # noqa: E731
+    out = {"health_source": "nvme"}
+    if log[0]:
+        out["critical_warning"] = log[0]
+    comp_k = int.from_bytes(log[1:3], "little")
+    # 0 means "not reported"; anything outside a range a working drive can be
+    # at is firmware noise, and a fabricated reading is worse than none.
+    if 273 < comp_k < 273 + 150:
+        out["temp_c"] = comp_k - 273
+        out["temp_source"] = "nvme"
+    out["avail_spare_pct"] = log[3]
+    out["available_spare_threshold_pct"] = log[4]
+    out["percentage_used"] = log[5]
+    out["power_on_hours"] = u128(128)
+    out["unsafe_shutdowns"] = u128(144)
+    out["media_errors"] = u128(160)
+    out["error_log_entries"] = u128(176)
+    return out
+
+
 def health_via_nvme(h) -> dict:
-    """NVMe SMART / Health Information Log(NVM Express 1.4 §5.14.1.2)."""
+    """NVMe SMART / Health Information Log (NVM Express 1.4 section 5.14.1.2)."""
     hdr_size = ctypes.sizeof(_STORAGE_PROTOCOL_DATA_DESCRIPTOR)
-    total = hdr_size + 512
+    total = hdr_size + NVME_LOG_LEN
     outbuf = ctypes.create_string_buffer(total)
 
     psd = _STORAGE_PROTOCOL_SPECIFIC_DATA()
@@ -200,7 +277,7 @@ def health_via_nvme(h) -> dict:
     psd.DataType = NVME_DATA_TYPE_LOG_PAGE
     psd.ProtocolDataRequestValue = NVME_LOG_HEALTH_INFO
     psd.ProtocolDataOffset = ctypes.sizeof(_STORAGE_PROTOCOL_SPECIFIC_DATA)
-    psd.ProtocolDataLength = 512
+    psd.ProtocolDataLength = NVME_LOG_LEN
 
     payload = struct.pack("<ii", STORAGE_PROPERTY_PROTOCOL_SPECIFIC, 0) + bytes(psd)
     inbuf = ctypes.create_string_buffer(payload, len(payload))
@@ -209,30 +286,8 @@ def health_via_nvme(h) -> dict:
                                 inbuf, len(payload), outbuf, total,
                                 ctypes.byref(ret), None):
         return {}
-    if ret.value < hdr_size:
-        return {}
-    desc = _STORAGE_PROTOCOL_DATA_DESCRIPTOR.from_buffer_copy(outbuf.raw[:hdr_size])
-    off = desc.ProtocolSpecificData.ProtocolDataOffset
-    ln = desc.ProtocolSpecificData.ProtocolDataLength
-    if ln < 512 or off + ln > len(outbuf.raw):
-        return {}
-    log = outbuf.raw[off:off + 512]
-
-    out = {"health_source": "nvme"}
-    crit = log[0]
-    if crit:
-        out["critical_warning"] = crit
-    comp_k = int.from_bytes(log[1:3], "little")
-    if comp_k > 273:
-        out["temp_c"] = comp_k - 273
-        out["temp_source"] = "nvme"
-    out["available_spare_pct"] = log[3]
-    out["available_spare_threshold_pct"] = log[4]
-    out["percentage_used"] = log[5]
-    out["power_on_hours"] = int.from_bytes(log[128:144], "little")
-    out["unsafe_shutdowns"] = int.from_bytes(log[160:176], "little")
-    out["media_errors"] = int.from_bytes(log[176:192], "little")
-    return out
+    log = nvme_log_from_descriptor(outbuf.raw[:min(ret.value, total)])
+    return parse_nvme_health_log(log) if log else {}
 
 
 # --- Path 3: ATA SMART (SMART_RCV_DRIVE_DATA) --------------------------------

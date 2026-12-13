@@ -5,8 +5,7 @@ description: Release checklist - what must be true before anything is pushed
 ---
 
 [← 回到說明文件首頁](https://jasoncheng7115.github.io/jt-snmpd/) ·
-[English](https://jasoncheng7115.github.io/jt-snmpd/release-checklist.html) | **繁體中文**
-
+[English](https://jasoncheng7115.github.io/jt-snmpd/release-checklist.html) | **繁體中文** | [日本語](https://jasoncheng7115.github.io/jt-snmpd/release-checklist_ja.html)
 # 發版與推送公開 repo 的檢查清單
 
 公開 repo：<https://github.com/jasoncheng7115/jt-snmpd>

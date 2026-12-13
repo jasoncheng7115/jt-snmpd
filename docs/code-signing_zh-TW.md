@@ -5,8 +5,7 @@ description: The installer is unsigned - what you will see, and how to handle it
 ---
 
 [← 回到說明文件首頁](https://jasoncheng7115.github.io/jt-snmpd/) ·
-[English](https://jasoncheng7115.github.io/jt-snmpd/code-signing.html) | **繁體中文**
-
+[English](https://jasoncheng7115.github.io/jt-snmpd/code-signing.html) | **繁體中文** | [日本語](https://jasoncheng7115.github.io/jt-snmpd/code-signing_ja.html)
 # 本安裝檔目前未經程式碼簽章
 
 MSI 以及它所安裝的執行檔，目前都**沒有 Authenticode 簽章**。

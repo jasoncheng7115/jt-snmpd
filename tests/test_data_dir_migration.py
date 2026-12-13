@@ -22,31 +22,30 @@ empty state directory.
 
 from __future__ import annotations
 
+import json
+import os
 import re
 from pathlib import Path
 
-import pytest
+from installcfg_fake import FakeWindows, installcfg, run_configure, run_unconfigure
 
 ROOT = Path(__file__).resolve().parent.parent
-CONFIGURE = ROOT / "packaging" / "msi-configure.ps1"
 AGENT = ROOT / "deploy" / "jt_agent.py"
-
-SRC = CONFIGURE.read_text(encoding="utf-8")
-
-
-def _migration_block() -> str:
-    """Just the migration, so an assertion here cannot be satisfied or broken by
-    the purge branch, which legitimately does test whether a directory is gone."""
-    start = SRC.index("# --- Carry the data directory across")
-    end = SRC.index("# --- Data directory and ACL")
-    return SRC[start:end]
+NETS = "--management-networks=10.0.0.0/24"
 
 
-def _assign(name: str) -> str:
-    m = re.search(rf"^\${name}\s*=\s*(.+)$", SRC, re.M)
-    if not m:
-        pytest.fail(f"${name} is not assigned in msi-configure.ps1")
-    return m.group(1).strip()
+def _old_install(tmp_path) -> Path:
+    """A data directory as 0.9.5 left it."""
+    old = tmp_path / "ProgramData" / "JT-SNMP"
+    (old / "state").mkdir(parents=True)
+    (old / "secrets").mkdir()
+    (old / "logs").mkdir()
+    (old / "config.json").write_text(json.dumps(
+        {"community": "kept", "allowed_networks": ["10.9.0.0/16"], "rate_pps": 20}))
+    (old / "state" / "index-map.json").write_text('{"next_if_index": 7}')
+    (old / "secrets" / "usm.dat").write_bytes(b"\x01dpapi")
+    (old / "logs" / "jt-snmp.log").write_text("old log")
+    return old
 
 
 def test_the_two_paths_are_actually_different():
@@ -55,15 +54,10 @@ def test_the_two_paths_are_actually_different():
     A migration whose source equals its destination is not a migration. It runs,
     finds nothing, and reports success.
     """
-    new, old = _assign("DATA_DIR"), _assign("DATA_DIR_OLD")
-    assert new != old, (
-        f"DATA_DIR and DATA_DIR_OLD are both {new}. The migration would be a "
-        "no-op and every upgraded machine would start with an empty state "
-        "directory, losing the ifIndex map")
-    assert "JT-SNMP" in old, (
-        f"DATA_DIR_OLD is {old}; it has to name the pre-0.9.6 directory, "
-        "which was C:\\ProgramData\\JT-SNMP")
-    assert "jt-snmpd" in new, f"DATA_DIR is {new}; it should be the renamed path"
+    p = installcfg.Paths(r"C:\ProgramData")
+    assert p.data_dir != p.data_dir_old
+    assert p.data_dir_old.endswith("JT-SNMP")
+    assert p.data_dir.endswith("jt-snmpd")
 
 
 def test_agent_reads_the_new_location():
@@ -74,74 +68,114 @@ def test_agent_reads_the_new_location():
         f"the agent reads {m.group(1)}, which is not the renamed data directory")
 
 
-def test_migration_moves_rather_than_leaving_two_copies():
-    """One directory afterwards, so there is no question which one is live."""
-    assert "Move-Item" in SRC and "$DATA_DIR_OLD" in SRC, \
-        "no move from the old data directory to the new one"
+def test_an_upgrade_from_0_9_5_carries_everything_across(tmp_path):
+    """One directory afterwards, so there is no question which one is live, and
+    the expensive file -- the index map, which costs every port's history -- is
+    in it."""
+    old = _old_install(tmp_path)
+    win = FakeWindows()
+    rc, paths, log = run_configure(tmp_path, win)      # no properties: an upgrade
+    assert rc == 0, log.lines
+    new = Path(paths.data_dir)
+    assert (new / "state" / "index-map.json").read_text() == '{"next_if_index": 7}'
+    assert (new / "secrets" / "usm.dat").read_bytes() == b"\x01dpapi"
+    assert (new / "logs" / "pre-0.9.6" / "jt-snmp.log").read_text() == "old log"
+    assert not old.exists(), "the old directory was left behind"
+    cfg = json.loads((new / "config.json").read_text())
+    assert cfg["community"] == "kept" and cfg["allowed_networks"] == ["10.9.0.0/16"]
+    assert cfg["rate_pps"] == 20, "the migrated configuration's settings were not kept"
 
 
-def test_migration_falls_back_to_copying_rather_than_failing_silently():
-    """A duplicated directory is recoverable; a lost one is not."""
-    assert "Copy-Item" in SRC, \
-        "there is no fallback if the move fails, which would lose the data"
-
-
-def test_migration_is_not_gated_on_the_destination_directory_existing():
+def test_migration_is_not_gated_on_the_destination_directory_existing(tmp_path):
     """The check that could never fire.
 
-    The first version guarded the whole migration on
-    `-not (Test-Path $DATA_DIR)`. That can never be true here: this script writes
-    its own log inside $LOG_DIR, so the destination is created by the first Log
-    call, long before the check runs. Every upgrade skipped the migration, left
-    the old data behind, and started the agent with a fresh index map -- exactly
-    the failure the migration exists to prevent. Found on the first real upgrade.
-
-    The condition has to be about the individual items, not the directory.
+    The first version guarded the whole migration on the new directory being
+    absent. That can never be true here: the log is written inside it, so the
+    destination is created by the first log line, long before the check runs.
+    Every upgrade skipped the migration and started the agent with a fresh index
+    map. Found on the first real upgrade.
     """
-    assert not re.search(r"-not\s*\(Test-Path \$DATA_DIR\)", _migration_block()), (
-        "the migration is gated on $DATA_DIR being absent, and it never is: "
-        "the log file creates it before the check runs")
+    _old_install(tmp_path)
+    paths = installcfg.Paths(str(tmp_path / "ProgramData"))
+    os.makedirs(paths.log_dir)                     # what the logging does first
+    assert installcfg.migrate_old_data_dir(paths, installcfg.Log(paths.log))
+    assert Path(paths.state_dir, "index-map.json").exists()
 
 
-def test_migration_decides_per_item():
-    """Item by item, so a half-finished migration finishes next time."""
-    assert re.search(r"foreach \(\$rel in @\('config\.json'", SRC), \
-        "the migration no longer walks the individual items"
-    assert "if (Test-Path $dst)" in SRC, \
-        "the migration does not check the destination item before moving"
-
-
-def test_migration_never_overwrites_live_data():
+def test_migration_never_overwrites_live_data(tmp_path):
     """On a reinstall the new location holds current data; it must win."""
-    i = SRC.index("if (Test-Path $dst)")
-    tail = SRC[i:i + 400]
-    assert "leaving it alone" in tail or "continue" in tail, \
-        "an existing item at the destination must not be overwritten"
+    _old_install(tmp_path)
+    paths = installcfg.Paths(str(tmp_path / "ProgramData"))
+    os.makedirs(paths.state_dir)
+    Path(paths.state_dir, "index-map.json").write_text('{"next_if_index": 99}')
+    log = installcfg.Log(None)
+    assert installcfg.migrate_old_data_dir(paths, log)
+    assert Path(paths.state_dir, "index-map.json").read_text() == '{"next_if_index": 99}'
+    assert "  state already present at the new location; leaving it alone" in log.lines
+    assert Path(paths.data_dir_old, "state", "index-map.json").exists(), (
+        "what was not carried across must not be deleted either")
 
 
-def test_migration_stops_rather_than_continuing_with_partial_state():
+def test_migration_falls_back_to_copying_rather_than_failing_silently(tmp_path, monkeypatch):
+    """A duplicated directory is recoverable; a lost one is not."""
+    _old_install(tmp_path)
+    paths = installcfg.Paths(str(tmp_path / "ProgramData"))
+
+    def no_move(*a, **k):
+        raise OSError("in use")
+    monkeypatch.setattr(installcfg.shutil, "move", no_move)
+    log = installcfg.Log(None)
+    assert installcfg.migrate_old_data_dir(paths, log)
+    assert Path(paths.state_dir, "index-map.json").read_text() == '{"next_if_index": 7}'
+    assert any(l.startswith("  [!] move failed, copied state instead") for l in log.lines)
+
+
+def test_migration_stops_rather_than_continuing_with_partial_state(tmp_path, monkeypatch):
     """Half a state directory is worse than a failed install, which rolls back."""
-    assert re.search(r"\$failed -gt 0", SRC), \
-        "a failed item does not stop the installation"
+    _old_install(tmp_path)
+
+    def nothing_works(*a, **k):
+        raise OSError("denied")
+    monkeypatch.setattr(installcfg.shutil, "move", nothing_works)
+    monkeypatch.setattr(installcfg.shutil, "copytree", nothing_works)
+    monkeypatch.setattr(installcfg.shutil, "copy2", nothing_works)
+    win = FakeWindows()
+    rc, _, log = run_configure(tmp_path, win)
+    assert rc == 1
+    assert ("FAIL the data directory could not be carried across; refusing to "
+            "continue with a partial state") in log.lines
+    assert not [c for c in win.calls if c[0] == "install_service"]
 
 
-def test_purge_removes_both_locations():
+def test_migration_is_idempotent(tmp_path):
+    """Item by item, so a half-finished migration finishes next time."""
+    old = _old_install(tmp_path)
+    paths = installcfg.Paths(str(tmp_path / "ProgramData"))
+    os.makedirs(paths.data_dir)
+    os.rename(old / "config.json", Path(paths.config))     # the first run got this far
+    assert installcfg.migrate_old_data_dir(paths, installcfg.Log(None))
+    assert Path(paths.state_dir, "index-map.json").exists()
+    assert not old.exists()
+
+
+def test_purge_removes_both_locations(tmp_path):
     """A purge that leaves the old directory behind is not a purge.
 
     The next installation would find it and migrate it straight back in.
     """
-    m = re.search(r"if \(\$Purge -eq '1'\)(.{0,2000})", SRC, re.S)
-    assert m, "the purge branch is gone"
-    block = m.group(1)
-    assert "Remove-Item $DATA_DIR " in block or "Remove-Item $DATA_DIR\n" in block, \
-        "purge does not remove the current data directory"
-    assert "$DATA_DIR_OLD" in block, (
-        "purge does not remove the pre-rename data directory, so a later "
-        "install would migrate it back")
+    win = FakeWindows()
+    run_configure(tmp_path, win, "--community=c", NETS)
+    old = _old_install(tmp_path)          # left over, e.g. a migration that was skipped
+    _, paths, _ = run_unconfigure(tmp_path, win, purge="1")
+    assert not os.path.exists(paths.data_dir)
+    assert not old.exists()
 
 
 def test_the_expensive_file_is_named_in_the_reasoning():
     """Whoever edits this next has to know why it matters."""
-    assert "index-map" in SRC, (
-        "the comment no longer says what is lost; the next person to simplify "
+    src = (ROOT / "deploy" / "installcfg.py").read_text(encoding="utf-8")
+    doc = installcfg.migrate_old_data_dir.__doc__
+    assert "index-map" in doc and "rediscover" in doc, (
+        "the docstring no longer says what is lost; the next person to simplify "
         "this needs to know it costs every port's history")
+    assert "index-map" in src

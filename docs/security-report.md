@@ -5,8 +5,7 @@ description: The current scan baseline, with a verdict on every finding
 ---
 
 [← All documentation](https://jasoncheng7115.github.io/jt-snmpd/) ·
-**English** | [繁體中文](https://jasoncheng7115.github.io/jt-snmpd/security-report_zh-TW.html)
-
+**English** | [繁體中文](https://jasoncheng7115.github.io/jt-snmpd/security-report_zh-TW.html) | [日本語](https://jasoncheng7115.github.io/jt-snmpd/security-report_ja.html)
 # Security scan results
 
 [The toolchain document](https://jasoncheng7115.github.io/jt-snmpd/security-scanning.html)

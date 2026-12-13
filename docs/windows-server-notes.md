@@ -5,16 +5,16 @@ description: What differs between Server 2016, 2019, 2022 and 2025, and which of
 ---
 
 [← All documentation](https://jasoncheng7115.github.io/jt-snmpd/) ·
-**English** | [繁體中文](https://jasoncheng7115.github.io/jt-snmpd/windows-server-notes_zh-TW.html)
-
+**English** | [繁體中文](https://jasoncheng7115.github.io/jt-snmpd/windows-server-notes_zh-TW.html) | [日本語](https://jasoncheng7115.github.io/jt-snmpd/windows-server-notes_ja.html)
 # Deploying to Windows Server
 
 Measured on **Windows Server 2016 Standard, build 14393, a domain controller**:
 the forty-check installation lifecycle passes, the migration from the built-in
 SNMP Service works, and the agent reports the domain-controller `sysObjectID`
 branch. Everything below marked *measured* comes from that machine. Everything
-marked *documented* comes from Microsoft and has **not** been reproduced here —
-2019, 2022 and 2025 have not been tested.
+marked *documented* comes from Microsoft and has **not** been reproduced here.
+Server 2022 was measured separately, on a standalone server, as the table below
+says; 2019 and 2025 have not been tested.
 
 ---
 

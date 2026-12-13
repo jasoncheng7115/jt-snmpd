@@ -29,7 +29,59 @@ import winreg
 from bisect import bisect_left, bisect_right
 from ctypes import wintypes
 
-from pysnmp.carrier.asyncio.dgram import udp
+
+def _keep_platform_off_wmi(platform_mod) -> bool:
+    """Make the platform module answer without WMI and without starting a
+    process, before pysnmp is imported. Returns whether it could.
+
+    pysnmp's SNMP-FRAMEWORK-MIB calls platform.node() for a default engineID
+    (we hand pysnmp our own, but the default is still computed), and on Windows
+    CPython 3.12 answers uname() with two WMI queries through _wmi.exec_query.
+    That function keeps its query state on its own stack: when WMI is slow, as
+    it is at boot, it gives up after a second and returns, while the query
+    thread it started carries on with a pointer into the stack frame that has
+    gone. When that thread finishes it calls SetEvent and CloseHandle on
+    whatever values are there by then. Closing a handle that is not yours
+    closes someone else's: on a Windows 11 laptop (2026-12-12) the process's thread pool was
+    left holding a handle number that now named another kind of object, and
+    its three workers retried a failing wait without pause for hours, about
+    three processors' worth (STATUS_OBJECT_TYPE_MISMATCH on every call, read
+    from an ETW trace). The same stack layout is still in CPython's main
+    branch.
+
+    platform reaches WMI through one function, _wmi_query, and treats OSError
+    from it as "use the other sources". The other sources are
+    sys.getwindowsversion(), the registry, the PROCESSOR_* environment
+    variables and the host name, plus one more: _syscmd_ver, which runs
+    `cmd /c ver`. This agent starts no processes, so both go. What is left
+    answers everything platform offers, and nothing in this process reads more
+    than the host name. The build also leaves _wmi out of the package
+    (packaging/build-exe.ps1), so the faulty code is not there to be reached
+    by any other route; this function is what keeps platform working without
+    it, instead of falling back to `cmd`.
+    """
+    if not (hasattr(platform_mod, "_wmi_query") and hasattr(platform_mod, "_syscmd_ver")):
+        return False    # a Python whose platform module is laid out differently
+
+    def _no_wmi(*_args):
+        raise OSError("jt-snmpd does not query WMI")
+
+    def _no_ver(system="", release="", version="", supported_platforms=()):
+        # what _syscmd_ver itself returns when `ver` gives nothing usable
+        return system, release, version
+
+    platform_mod._wmi_query = _no_wmi
+    platform_mod._syscmd_ver = _no_ver
+    return True
+
+
+if sys.platform == "win32":
+    import platform as _platform
+    _PLATFORM_OFF_WMI = _keep_platform_off_wmi(_platform)
+else:
+    _PLATFORM_OFF_WMI = False
+
+from pysnmp.carrier.asyncio.dgram import udp  # noqa: E402 - after _keep_platform_off_wmi above
 from pysnmp.entity import config, engine
 from pysnmp.entity.rfc3413 import cmdrsp, context
 from pysnmp.proto import rfc1902, rfc1905
@@ -448,6 +500,26 @@ def _proc_handle_count() -> int | None:
 
 def _proc_thread_count() -> int:
     return threading.active_count()
+
+
+class _FILETIME(ctypes.Structure):
+    _fields_ = [("lo", wintypes.DWORD), ("hi", wintypes.DWORD)]
+
+
+def _proc_cpu_seconds() -> tuple[float, float] | None:
+    """Own CPU time so far, as (kernel, user) seconds. None when it cannot be
+    read, so the CPU watchdog never acts on a value that was not measured."""
+    try:
+        _k32.GetProcessTimes.argtypes = [ctypes.c_void_p] + [ctypes.POINTER(_FILETIME)] * 4
+        _k32.GetProcessTimes.restype = wintypes.BOOL
+        t = [_FILETIME() for _ in range(4)]
+        if _k32.GetProcessTimes(_k32.GetCurrentProcess(), *(ctypes.byref(x) for x in t)):
+            kernel, user = ((x.hi << 32 | x.lo) / 1e7 for x in t[2:])
+            return kernel, user
+        log("GetProcessTimes failed; the CPU watchdog is idle this round")
+    except Exception as exc:  # noqa: BLE001
+        log(f"_proc_cpu_seconds failed: {exc!r}")
+    return None
 
 
 # ------------------------- Configuration sources (ADMX policy / MS SNMP migration)
@@ -3419,6 +3491,143 @@ class GatedUdpTransport(udp.UdpTransport):
                 return
         return super().datagram_received(datagram, transportAddress)
 
+    # --- Windows: one receive error must not stop the agent for good ----------
+    #
+    # Found on .154 on 2026-11-25: the service was Running, the process held
+    # UDP/161, every packet reached it (the host firewall counted them) and
+    # nothing was answered, not even on loopback. py-spy showed a healthy,
+    # idle event loop and no thread stuck anywhere: nothing was waiting for a
+    # datagram any more. Twenty-nine hours after boot it had simply stopped
+    # reading, without writing a line.
+    #
+    # The mechanism is in CPython's _ProactorDatagramTransport._loop_reading
+    # (3.12): if completing a receive raises OSError it calls error_received()
+    # and returns **without queueing the next receive**. pysnmp does not
+    # override error_received, and asyncio's default does nothing, so the
+    # socket goes deaf in silence. The usual OSError is WSAECONNRESET: a reply
+    # sent to a manager that had already given up and closed its port comes
+    # back as ICMP port unreachable, and Windows reports that on the next
+    # receive. A poller that times out once is enough.
+    #
+    # Two layers here, plus the watchdog in run_agent as the third:
+    #   - SIO_UDP_CONNRESET off, so ICMP port unreachable is no longer turned
+    #     into a receive error at all;
+    #   - error_received logs the error and queues the receive again, so any
+    #     other OSError cannot do the same thing.
+
+    def connection_made(self, transport):
+        super().connection_made(transport)
+        if os.name == "nt":
+            ok = _disable_udp_connreset(transport)
+            log(f"UDP/161: ICMP port-unreachable no longer resets receives: {ok}")
+
+    def error_received(self, exc):
+        _health["udp_receive_errors"] = _health.get("udp_receive_errors", 0) + 1
+        now = time.monotonic()
+        # Rate-limited: a peer can produce these at will.
+        if now - _health.get("udp_error_logged_monotonic", -1e9) > 600:
+            _health["udp_error_logged_monotonic"] = now
+            log(f"UDP receive error ({_health['udp_receive_errors']} so far), "
+                f"receiving continues: {exc!r}")
+        _rearm_proactor_reading(self.transport)
+
+
+def _disable_udp_connreset(transport) -> bool:
+    """WSAIoctl(SIO_UDP_CONNRESET, FALSE) on the listening socket."""
+    try:
+        sock = transport.get_extra_info("socket")
+        ws2 = ctypes.WinDLL("ws2_32", use_last_error=True)
+        ws2.WSAIoctl.argtypes = [ctypes.c_size_t, wintypes.DWORD, ctypes.c_void_p,
+                                 wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD,
+                                 ctypes.POINTER(wintypes.DWORD), ctypes.c_void_p,
+                                 ctypes.c_void_p]
+        ws2.WSAIoctl.restype = ctypes.c_int
+        off, ret = wintypes.BOOL(False), wintypes.DWORD(0)
+        SIO_UDP_CONNRESET = 0x9800000C
+        return ws2.WSAIoctl(sock.fileno(), SIO_UDP_CONNRESET, ctypes.byref(off),
+                            ctypes.sizeof(off), None, 0, ctypes.byref(ret),
+                            None, None) == 0
+    except Exception as exc:  # noqa: BLE001 - the other two layers still apply
+        log(f"could not disable SIO_UDP_CONNRESET: {exc!r}")
+        return False
+
+
+def _rearm_proactor_reading(transport) -> bool:
+    """Queue the next receive on a proactor datagram transport that stopped.
+
+    Only acts on the state the CPython code leaves behind (no receive pending,
+    not closing) and only on transports that have the proactor read loop, so
+    it is a no-op on the selector loop, which keeps reading by itself."""
+    rearm = getattr(transport, "_loop_reading", None)
+    if rearm is None or transport is None or transport.is_closing():
+        return False
+    if getattr(transport, "_read_fut", object()) is not None:
+        return False
+    asyncio.get_event_loop().call_soon(lambda: (
+        transport._read_fut is None and not transport.is_closing() and rearm()))
+    return True
+
+
+# --- the third layer: notice that SNMP is not being answered ------------------
+WATCHDOG_INTERVAL_S = 60
+WATCHDOG_FAILURES = 3
+
+
+# --- the fourth layer: notice that the agent itself is burning the CPU -------
+# A Windows 11 laptop, 2026-12-12: from boot, three Windows thread-pool worker threads inside
+# this process spun in ntdll (NtWaitForWorkViaWorkerFactory returning at once,
+# 80% in kernel mode) and held about three cores for hours. SNMP was still
+# answered and every snapshot took 14 ms, so the self-probe above could not see
+# it, and the service did not answer the Service Control Manager either, so it
+# could not be stopped. The machine stayed at 100% until a person restarted it.
+#
+# Normal is about 1% of one processor; polling under load was measured at 23%.
+# Half a processor for five minutes running is nothing this agent does on
+# purpose, and that is when it gives up and lets the recovery actions restart it.
+CPU_WATCHDOG_LIMIT = 0.5        # of one logical processor
+CPU_WATCHDOG_INTERVALS = 5      # consecutive WATCHDOG_INTERVAL_S intervals
+# How long SvcDoRun waits for its own failure report before ending the process
+SERVICE_EXIT_GRACE_S = 15
+
+
+class CpuWatchdog:
+    """Fed the time and the process's CPU seconds once per interval; says when
+    the agent has been over the limit for long enough. No Win32 here, so it is
+    tested as it is."""
+
+    def __init__(self, limit: float = CPU_WATCHDOG_LIMIT,
+                 needed: int = CPU_WATCHDOG_INTERVALS):
+        self.limit, self.needed = limit, needed
+        self.prev: tuple[float, float] | None = None
+        self.over = 0
+        self.fraction: float | None = None
+
+    def feed(self, now: float, cpu: float | None) -> bool:
+        if cpu is None:
+            # Not measured is not "fine" and not "busy": start the run again
+            self.prev, self.over, self.fraction = None, 0, None
+            return False
+        prev, self.prev = self.prev, (now, cpu)
+        if prev is None:
+            return False
+        dt = now - prev[0]
+        if dt <= 0:
+            self.over, self.fraction = 0, None
+            return False
+        # A counter that went down gives a negative fraction, which resets too
+        self.fraction = (cpu - prev[1]) / dt
+        self.over = self.over + 1 if self.fraction > self.limit else 0
+        return self.over >= self.needed
+
+
+def _self_probe(port: int, community: str, v3_only: bool) -> bool:
+    """One SNMP round trip to ourselves over loopback, the same probe the
+    installer ends with. Loopback always passes the pre-auth gate."""
+    import installcfg
+    packet = (installcfg.v3_discovery_packet() if v3_only
+              else installcfg.v2c_get_packet(community))
+    return installcfg.udp_probe(packet, port, timeout=3.0)
+
 
 def run_agent(host: str, port: int, community: str, stop_event: threading.Event) -> None:
     loop = asyncio.new_event_loop()
@@ -3450,6 +3659,7 @@ def run_agent(host: str, port: int, community: str, stop_event: threading.Event)
         # but dead" case). This actually happened.
         ok = lower_process_priority()
         log(f"process priority lowered to BELOW_NORMAL: {ok}")
+        log(f"platform module kept off WMI and processes: {_PLATFORM_OFF_WMI}", error=sys.platform == "win32" and not _PLATFORM_OFF_WMI)
         ident = load_system_identity()
         CFG["contact"], CFG["location"] = ident["contact"], ident["location"]
         srcs = {ident["contact_source"], ident["location_source"]} - {"none"}
@@ -3508,8 +3718,43 @@ def run_agent(host: str, port: int, community: str, stop_event: threading.Event)
         log(f"exe={sys.executable!r} script={_script!r} frozen={_is_frozen()} "
             f"state_dir={STATE_DIR!r} fs_encoding={sys.getfilesystemencoding()}")
 
+        # The watchdog. Whatever stops the agent answering -- the receive loop
+        # above going quiet, or something not yet seen -- the service would
+        # otherwise stay Running and silent until a person notices, which on
+        # .154 was hours. After WATCHDOG_FAILURES missed self-probes in a row
+        # the loop is ended on purpose; the worker thread then exits, SvcDoRun
+        # reports a failure, and the recovery actions the installer configured
+        # restart the service.
+        next_probe = time.monotonic() + WATCHDOG_INTERVAL_S
+        missed = 0
+        cpu_dog = CpuWatchdog()
         while not stop_event.is_set():
             await asyncio.sleep(5)
+            if time.monotonic() >= next_probe:
+                next_probe = time.monotonic() + WATCHDOG_INTERVAL_S
+                times = _proc_cpu_seconds()
+                if cpu_dog.feed(time.monotonic(), sum(times) if times else None):
+                    log(f"watchdog: this process has used {cpu_dog.fraction:.0%} of a "
+                        f"processor for {CPU_WATCHDOG_INTERVALS} intervals of "
+                        f"{WATCHDOG_INTERVAL_S}s running (kernel {times[0]:.0f}s, "
+                        f"user {times[1]:.0f}s so far); nothing the agent does takes "
+                        f"that, so it is ending to be restarted", error=True)
+                    raise RuntimeError(
+                        "the agent kept using more CPU than it ever needs; "
+                        "ending so the service recovery restarts it")
+                answered = await asyncio.get_running_loop().run_in_executor(
+                    None, _self_probe, port, community, bool(CFG["v3_only"]))
+                if answered:
+                    missed = 0
+                else:
+                    missed += 1
+                    _health["watchdog_missed"] = _health.get("watchdog_missed", 0) + 1
+                    log(f"watchdog: no answer to the loopback self-probe "
+                        f"({missed}/{WATCHDOG_FAILURES})", error=missed >= WATCHDOG_FAILURES)
+                    if missed >= WATCHDOG_FAILURES and not stop_event.is_set():
+                        raise RuntimeError(
+                            "the agent stopped answering SNMP on its own port; "
+                            "ending so the service recovery restarts it")
             try:
                 t0 = time.monotonic()
                 # **Off the event loop.** Building a snapshot was measured at
@@ -3626,6 +3871,15 @@ try:
                 log("agent thread ended unexpectedly; exiting with a failure "
                     "status to trigger automatic recovery",
                     error=True)
+                # The report below is a call into the Service Control Manager,
+                # and on a Windows 11 laptop (2026-12-12) that channel was the part that had
+                # stopped working: controls timed out and a stop never arrived.
+                # If the report hangs, the process must still end. A process
+                # that ends without reporting Stopped is a failure to the SCM
+                # as well, so the recovery actions run either way.
+                bail = threading.Timer(SERVICE_EXIT_GRACE_S, os._exit, args=(1,))
+                bail.daemon = True
+                bail.start()
                 # 1064 = ERROR_EXCEPTION_IN_SERVICE; the SCM applies the
                 # configured recovery actions on this
                 self.ReportServiceStatus(win32service.SERVICE_STOPPED,
@@ -3747,6 +4001,31 @@ def selftest() -> int:
         if not got or not nxt:
             print("SELFTEST_FAIL no response from GET/GETNEXT")
             return 1
+        # The installer runs `jt-snmpd.exe configure` from inside the MSI. If
+        # the modules it reaches only through lazy imports were left out of the
+        # bundle, the first anyone would hear of it is a 1603 on a customer's
+        # machine. Import them here, where the build gate runs.
+        if os.name == "nt":
+            import importlib
+            import installcfg  # noqa: F401
+            for mod in ("win32service", "win32api", "win32con", "win32event",
+                        "win32security", "ntsecuritycon", "pythoncom",
+                        "win32com.client", "winreg"):
+                importlib.import_module(mod)
+            # 2026-12-12: _wmi can close handles it does not own, so the package
+            # must not carry it, and platform must still answer without it
+            # (without falling back to `cmd /c ver`)
+            import importlib.util
+            import platform
+            if _is_frozen() and importlib.util.find_spec("_wmi") is not None:
+                print("SELFTEST_FAIL _wmi is in the package")
+                return 1
+            if not _PLATFORM_OFF_WMI:
+                print("SELFTEST_FAIL the platform module could not be kept off WMI")
+                return 1
+            if not (platform.node() and platform.platform() and platform.machine()):
+                print("SELFTEST_FAIL the platform module did not answer without WMI")
+                return 1
         print(f"SELFTEST_OK varbinds={len(oids)} frozen={_is_frozen()} "
               f"sysDescr_len={len(bytes(got[0][1]))}")
         return 0
@@ -3873,6 +4152,14 @@ if __name__ == "__main__":
     # recognized" and a printout of the service usage — which happened.
     if "--selftest" in sys.argv:
         raise SystemExit(selftest())
+
+    # The installer's configuration step, run by the MSI's custom actions.
+    # Intercepted before load_config(): configure is what writes the file, and
+    # neither action may touch the agent's own log (unconfigure can be about to
+    # delete the directory it lives in).
+    if len(sys.argv) > 1 and sys.argv[1] in ("configure", "unconfigure"):
+        import installcfg
+        raise SystemExit(installcfg.main(sys.argv[1:], sys.executable))
 
     if len(sys.argv) > 1 and sys.argv[1] == "user":
         load_config()

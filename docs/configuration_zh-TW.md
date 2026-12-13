@@ -5,8 +5,7 @@ description: Changing the community, networks and SNMPv3 accounts after installa
 ---
 
 [← 回到說明文件首頁](https://jasoncheng7115.github.io/jt-snmpd/) ·
-[English](https://jasoncheng7115.github.io/jt-snmpd/configuration.html) | **繁體中文**
-
+[English](https://jasoncheng7115.github.io/jt-snmpd/configuration.html) | **繁體中文** | [日本語](https://jasoncheng7115.github.io/jt-snmpd/configuration_ja.html)
 # 事後調整設定
 
 安裝時問過的每一個值，裝完之後都改得動，不必重裝。

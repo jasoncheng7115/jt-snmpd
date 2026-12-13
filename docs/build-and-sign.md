@@ -5,8 +5,7 @@ description: Build the MSI from source on your own machine and sign it with your
 ---
 
 [← All documentation](https://jasoncheng7115.github.io/jt-snmpd/) ·
-**English** | [繁體中文](https://jasoncheng7115.github.io/jt-snmpd/build-and-sign_zh-TW.html)
-
+**English** | [繁體中文](https://jasoncheng7115.github.io/jt-snmpd/build-and-sign_zh-TW.html) | [日本語](https://jasoncheng7115.github.io/jt-snmpd/build-and-sign_ja.html)
 # Building and signing it yourself
 
 The released MSI is unsigned, and in an environment with WDAC or AppLocker in
@@ -63,7 +62,7 @@ built from, and it is what the version number in the file name refers to.
 # CLI
 git clone https://github.com/jasoncheng7115/jt-snmpd.git
 cd jt-snmpd
-git checkout v1.0.0
+git checkout v1.1.4
 ```
 
 Do not edit `deploy/version.py`. The version is read from it by the executable,
@@ -140,25 +139,20 @@ Get-ChildItem .\build\jt-snmpd -Recurse -Include *.exe,*.dll,*.pyd |
 Re-signing a file that already carries a valid signature replaces it, which is
 harmless here.
 
-### If Group Policy sets the PowerShell execution policy
+### No script to sign
 
-The installer runs its configuration script as
-`powershell.exe -ExecutionPolicy Bypass -File msi-configure.ps1`. That argument
-is enough on an ordinary machine, but **an execution policy set by Group Policy
-takes precedence over the command line**. On a domain that enforces `AllSigned`,
-the script is refused and the installation fails at the custom action. Sign it
-as well:
+Signing the tree above covers everything the installer runs. Its configuration
+step, the part that registers the service, writes the configuration and adds the
+firewall rules, is `jt-snmpd.exe configure`, which is the executable you just
+signed. The MSI starts no PowerShell and installs no script.
 
-```powershell
-# CLI
-$cert = Get-ChildItem Cert:\CurrentUser\My -CodeSigningCert | Select-Object -First 1
-Set-AuthenticodeSignature -FilePath .\packaging\msi-configure.ps1 `
-  -Certificate $cert -TimestampServer http://timestamp.digicert.com
-```
-
-This appends a signature block to the file, so its SHA-256 no longer matches the
-one in the repository. That is expected, and §7 explains how to check the part
-that still should match.
+Up to 1.1.3 that step was a PowerShell script, `msi-configure.ps1`, started with
+`-ExecutionPolicy Bypass`. On a domain that enforced `AllSigned` through Group
+Policy it had to be signed separately, and antivirus that judges behaviour could
+block it: launched from an installer under Bypass, it stopped a Windows service,
+changed a directory's permissions and opened the firewall, which is what a
+malicious installer does too. If you still build 1.1.3 or earlier, sign the
+script with `Set-AuthenticodeSignature` before building the MSI.
 
 ### About the timestamp
 
@@ -180,12 +174,12 @@ $env:PATH = "$env:USERPROFILE\.dotnet\tools;$env:PATH"
 ```
 
 The version comes from `deploy\version.py`; there is no argument to pass. The
-result is `dist\jt-snmpd-1.1.3-x64.msi`, its `.sha256`, and a per-version copy
-under `dist\releases\1.0.0\` alongside `BUILDINFO.txt`:
+result is `dist\jt-snmpd-1.1.4-x64.msi`, its `.sha256`, and a per-version copy
+under `dist\releases\1.1.4\` alongside `BUILDINFO.txt`:
 
 ```
 product   jt-snmpd
-version   1.0.0
+version   1.1.4
 built     <date and time of this build>
 builder   <machine> / <account>
 commit    <short commit of the tag you built>
@@ -194,16 +188,15 @@ files     <file count>
 size      <size>
 
 -- source fingerprints (first 16 hex of SHA-256) --
-configure <first 16 hex of the SHA-256 of packaging\msi-configure.ps1>
+configure <first 16 hex of the SHA-256 of deploy\installcfg.py>
 wxs       <first 16 hex of the SHA-256 of packaging\wix\jt-snmpd.wxs>
 agent     <first 16 hex of the SHA-256 of deploy\jt_agent.py>
 ```
 
 Keep that file. It is what answers, eighteen months later, which version of the
-configuration script is inside the MSI a particular site is holding. That
-question has already been asked once here, when two copies of
-`msi-configure.ps1` existed on one machine and the build silently used the one
-nobody was editing.
+configuration step is inside the MSI a particular site is holding. That question
+has already been asked once here, when two copies of the configuration script
+existed on one machine and the build silently used the one nobody was editing.
 
 ---
 
@@ -213,7 +206,7 @@ nobody was editing.
 # CLI
 signtool sign /n "Your Organisation" /fd SHA256 `
   /tr http://timestamp.digicert.com /td SHA256 `
-  .\dist\jt-snmpd-1.1.3-x64.msi
+  .\dist\jt-snmpd-1.1.4-x64.msi
 ```
 
 Signing rewrites the file, so the `.sha256` produced in §5 no longer describes
@@ -222,7 +215,7 @@ distributes its own:
 
 ```powershell
 # CLI
-$msi = ".\dist\jt-snmpd-1.1.3-x64.msi"
+$msi = ".\dist\jt-snmpd-1.1.4-x64.msi"
 "$((Get-FileHash $msi -Algorithm SHA256).Hash.ToLower())  $(Split-Path $msi -Leaf)" |
   Set-Content "$msi.sha256" -Encoding ascii
 ```
@@ -233,7 +226,7 @@ $msi = ".\dist\jt-snmpd-1.1.3-x64.msi"
 
 ```powershell
 # CLI
-signtool verify /pa /v .\dist\jt-snmpd-1.1.3-x64.msi
+signtool verify /pa /v .\dist\jt-snmpd-1.1.4-x64.msi
 Get-AuthenticodeSignature .\build\jt-snmpd\jt-snmpd.exe | Format-List Status, SignerCertificate
 ```
 
@@ -246,13 +239,13 @@ against the checked-out tree:
 
 ```powershell
 # CLI
-(Get-FileHash .\deploy\jt_agent.py            -Algorithm SHA256).Hash.Substring(0,16)
+(Get-FileHash .\deploy\installcfg.py          -Algorithm SHA256).Hash.Substring(0,16)
 (Get-FileHash .\packaging\wix\jt-snmpd.wxs    -Algorithm SHA256).Hash.Substring(0,16)
+(Get-FileHash .\deploy\jt_agent.py            -Algorithm SHA256).Hash.Substring(0,16)
 ```
 
-The `agent` and `wxs` lines must match. The `configure` line will not if you
-signed `msi-configure.ps1` in §4 — compare that one before signing, or verify
-its signature instead.
+All three lines must match. They are fingerprints of the source files, which
+signing does not touch.
 
 ---
 

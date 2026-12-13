@@ -5,8 +5,7 @@ description: Authenticated, encrypted polling - how to provision it and what it 
 ---
 
 [← 回到說明文件首頁](https://jasoncheng7115.github.io/jt-snmpd/) ·
-[English](https://jasoncheng7115.github.io/jt-snmpd/snmpv3.html) | **繁體中文**
-
+[English](https://jasoncheng7115.github.io/jt-snmpd/snmpv3.html) | **繁體中文** | [日本語](https://jasoncheng7115.github.io/jt-snmpd/snmpv3_ja.html)
 # SNMPv3
 
 > **狀態:已驗證。** 先用 net-snmp 對打驗過(那正是 LibreNMS 用來輪詢的實作),

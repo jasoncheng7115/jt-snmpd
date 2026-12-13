@@ -5,8 +5,7 @@ description: Compared with the built-in SNMP Service, table by table
 ---
 
 [← All documentation](https://jasoncheng7115.github.io/jt-snmpd/) ·
-**English** | [繁體中文](https://jasoncheng7115.github.io/jt-snmpd/comparison-vs-builtin-snmp_zh-TW.html)
-
+**English** | [繁體中文](https://jasoncheng7115.github.io/jt-snmpd/comparison-vs-builtin-snmp_zh-TW.html) | [日本語](https://jasoncheng7115.github.io/jt-snmpd/comparison-vs-builtin-snmp_ja.html)
 # jt-snmpd compared with the Windows built-in SNMP Service
 
 > **Why not rebuild Net-SNMP for Windows instead?** That option was

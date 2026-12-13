@@ -5,8 +5,7 @@ description: What to do when the installer cannot install, upgrade or uninstall
 ---
 
 [← All documentation](https://jasoncheng7115.github.io/jt-snmpd/) ·
-**English** | [繁體中文](https://jasoncheng7115.github.io/jt-snmpd/manual-removal_zh-TW.html)
-
+**English** | [繁體中文](https://jasoncheng7115.github.io/jt-snmpd/manual-removal_zh-TW.html) | [日本語](https://jasoncheng7115.github.io/jt-snmpd/manual-removal_ja.html)
 # When the installer cannot finish
 
 The MSI is meant to handle install, upgrade and uninstall on its own, and on the

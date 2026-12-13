@@ -5,8 +5,7 @@ description: 從原始碼在自己的機器上建置 MSI，並用自己的憑證
 ---
 
 [← 回說明文件首頁](https://jasoncheng7115.github.io/jt-snmpd/) ·
-[English](https://jasoncheng7115.github.io/jt-snmpd/build-and-sign.html) | **繁體中文**
-
+[English](https://jasoncheng7115.github.io/jt-snmpd/build-and-sign.html) | **繁體中文** | [日本語](https://jasoncheng7115.github.io/jt-snmpd/build-and-sign_ja.html)
 # 自行編譯打包與簽章
 
 發布的 MSI 目前未簽章。在有啟用 WDAC 或 AppLocker 強制模式的環境裡，這不是小麻煩而是一道牆：
@@ -61,7 +60,7 @@ wix extension list -g
 # CLI
 git clone https://github.com/jasoncheng7115/jt-snmpd.git
 cd jt-snmpd
-git checkout v1.0.0
+git checkout v1.1.4
 ```
 
 不要去改 `deploy/version.py`。執行檔、MSI 的 `ProductVersion`、檔名、
@@ -131,23 +130,17 @@ Get-ChildItem .\build\jt-snmpd -Recurse -Include *.exe,*.dll,*.pyd |
 
 對已經有有效簽章的檔案重新簽署會直接取代原簽章，在這裡沒有副作用。
 
-### 如果 PowerShell 執行原則是由群組原則設定的
+### 沒有腳本需要另外簽
 
-安裝程式是以
-`powershell.exe -ExecutionPolicy Bypass -File msi-configure.ps1`
-執行設定腳本的。在一般機器上這個參數就夠了，但**由群組原則設定的執行原則優先於命令列參數**。
-在強制 `AllSigned` 的網域裡，這個腳本會被拒絕執行，安裝會在自訂動作那一步失敗。
-把它一起簽：
+上面那一步簽完，安裝程式會執行的東西就全部涵蓋了。安裝的設定步驟(註冊服務、寫入設定檔、
+建立防火牆規則)就是 `jt-snmpd.exe configure`,也就是剛剛簽過的那個執行檔。
+MSI 不會啟動 PowerShell,也不會安裝任何腳本。
 
-```powershell
-# CLI
-$cert = Get-ChildItem Cert:\CurrentUser\My -CodeSigningCert | Select-Object -First 1
-Set-AuthenticodeSignature -FilePath .\packaging\msi-configure.ps1 `
-  -Certificate $cert -TimestampServer http://timestamp.digicert.com
-```
-
-這會在檔案結尾附上一段簽章區塊，所以它的 SHA-256 就跟 repo 裡的不一樣了。
-這是正常的，第 7 節會說明哪一部分還是應該對得起來。
+1.1.3 以前，這一步是 PowerShell 腳本 `msi-configure.ps1`,以 `-ExecutionPolicy Bypass` 執行。
+在以群組原則強制 `AllSigned` 的網域裡，它必須另外簽章;而依行為判斷的防毒軟體也可能擋下它，
+因為它由安裝程式以 Bypass 啟動，然後停用 Windows 服務、修改目錄權限、開啟防火牆，
+這些正是惡意安裝程式也會做的事。如果你仍要建置 1.1.3 或更早的版本，
+請在建置 MSI 之前用 `Set-AuthenticodeSignature` 簽這支腳本。
 
 ### 關於時間戳記
 
@@ -167,12 +160,12 @@ $env:PATH = "$env:USERPROFILE\.dotnet\tools;$env:PATH"
 ```
 
 版本號從 `deploy\version.py` 讀，不需要傳參數。
-產出是 `dist\jt-snmpd-1.1.3-x64.msi` 與它的 `.sha256`，
-另外在 `dist\releases\1.0.0\` 留一份，旁邊放 `BUILDINFO.txt`：
+產出是 `dist\jt-snmpd-1.1.4-x64.msi` 與它的 `.sha256`，
+另外在 `dist\releases\1.1.4\` 留一份，旁邊放 `BUILDINFO.txt`：
 
 ```
 product   jt-snmpd
-version   1.0.0
+version   1.1.4
 built     <這次建置的日期時間>
 builder   <機器名稱> / <帳號>
 commit    <所建標籤的短 commit>
@@ -181,14 +174,14 @@ files     <檔案數>
 size      <大小>
 
 -- source fingerprints (first 16 hex of SHA-256) --
-configure <packaging\msi-configure.ps1 的 SHA-256 前 16 碼>
+configure <deploy\installcfg.py 的 SHA-256 前 16 碼>
 wxs       <packaging\wix\jt-snmpd.wxs 的 SHA-256 前 16 碼>
 agent     <deploy\jt_agent.py 的 SHA-256 前 16 碼>
 ```
 
-這個檔案要留著。一年半以後要回答「某個單位手上那個 MSI 裡的設定腳本是哪一版」，
+這個檔案要留著。一年半以後要回答「某個單位手上那個 MSI 裡的設定步驟是哪一版」，
 靠的就是它。這個問題在本專案已經被問過一次：
-當時同一台機器上有兩份 `msi-configure.ps1`，建置用的是沒人在改的那一份，
+當時同一台機器上有兩份設定腳本，建置用的是沒人在改的那一份，
 而建置本身完全正常。
 
 ---
@@ -199,7 +192,7 @@ agent     <deploy\jt_agent.py 的 SHA-256 前 16 碼>
 # CLI
 signtool sign /n "貴單位名稱" /fd SHA256 `
   /tr http://timestamp.digicert.com /td SHA256 `
-  .\dist\jt-snmpd-1.1.3-x64.msi
+  .\dist\jt-snmpd-1.1.4-x64.msi
 ```
 
 簽章會改寫檔案，所以第 5 節產生的 `.sha256` 已經不再對應它。
@@ -207,7 +200,7 @@ signtool sign /n "貴單位名稱" /fd SHA256 `
 
 ```powershell
 # CLI
-$msi = ".\dist\jt-snmpd-1.1.3-x64.msi"
+$msi = ".\dist\jt-snmpd-1.1.4-x64.msi"
 "$((Get-FileHash $msi -Algorithm SHA256).Hash.ToLower())  $(Split-Path $msi -Leaf)" |
   Set-Content "$msi.sha256" -Encoding ascii
 ```
@@ -218,7 +211,7 @@ $msi = ".\dist\jt-snmpd-1.1.3-x64.msi"
 
 ```powershell
 # CLI
-signtool verify /pa /v .\dist\jt-snmpd-1.1.3-x64.msi
+signtool verify /pa /v .\dist\jt-snmpd-1.1.4-x64.msi
 Get-AuthenticodeSignature .\build\jt-snmpd\jt-snmpd.exe | Format-List Status, SignerCertificate
 ```
 
@@ -230,12 +223,12 @@ Get-AuthenticodeSignature .\build\jt-snmpd\jt-snmpd.exe | Format-List Status, Si
 
 ```powershell
 # CLI
-(Get-FileHash .\deploy\jt_agent.py            -Algorithm SHA256).Hash.Substring(0,16)
+(Get-FileHash .\deploy\installcfg.py          -Algorithm SHA256).Hash.Substring(0,16)
 (Get-FileHash .\packaging\wix\jt-snmpd.wxs    -Algorithm SHA256).Hash.Substring(0,16)
+(Get-FileHash .\deploy\jt_agent.py            -Algorithm SHA256).Hash.Substring(0,16)
 ```
 
-`agent` 與 `wxs` 兩行必須相符。如果第 4 節簽了 `msi-configure.ps1`，
-`configure` 那一行就不會相符，請在簽章之前先比對，或改為驗證它的簽章。
+三行都必須相符。這些是原始碼檔案的指紋，簽章不會動到它們。
 
 ---
 

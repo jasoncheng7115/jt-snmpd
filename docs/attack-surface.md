@@ -5,8 +5,7 @@ description: What installing jt-snmpd adds to a Windows host, measured
 ---
 
 [← All documentation](https://jasoncheng7115.github.io/jt-snmpd/) ·
-**English** | [繁體中文](https://jasoncheng7115.github.io/jt-snmpd/attack-surface_zh-TW.html)
-
+**English** | [繁體中文](https://jasoncheng7115.github.io/jt-snmpd/attack-surface_zh-TW.html) | [日本語](https://jasoncheng7115.github.io/jt-snmpd/attack-surface_ja.html)
 # Security assessment: what installing jt-snmpd adds to a Windows host
 
 | Measurement | Value |

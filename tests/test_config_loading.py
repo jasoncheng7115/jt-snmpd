@@ -71,9 +71,12 @@ def test_agent_and_installer_agree_on_the_config_path():
     while the installer wrote config.json."""
     cfg_path = ast.unparse(_assign("CFG_PATH").value)
     assert "config.json" in cfg_path, f"CFG_PATH should point at config.json, not {cfg_path}"
-    installer = (DEPLOY.parent / "packaging" / "msi-configure.ps1").read_text(
-        encoding="utf-8-sig")
-    assert "config.json" in installer, "the installer writes a different name from the one the agent reads"
+    import sys as _sys
+    _sys.path.insert(0, str(DEPLOY))
+    import installcfg
+    p = installcfg.Paths(r"C:\ProgramData")
+    assert p.config.replace("/", "\\").endswith(r"jt-snmpd\config.json"), (
+        "the installer writes a different file from the one the agent reads")
     assert "config.yaml" not in CODE, "config.yaml should be gone"
 
 
@@ -172,12 +175,18 @@ def test_loader_reports_where_the_settings_came_from():
 
 # --- the installer and the agent have to use the same field names ----------
 
+def _installer_config(old=None) -> dict:
+    import sys as _sys
+    _sys.path.insert(0, str(DEPLOY))
+    import installcfg
+    return dict(installcfg.build_config("c", ["10.0.0.0/24"], old, installcfg.Log(None)))
+
+
 def test_installer_writes_the_keys_the_agent_reads():
-    installer = (DEPLOY.parent / "packaging" / "msi-configure.ps1").read_text(
-        encoding="utf-8-sig")
+    written = _installer_config()
     body = _func("load_config")
     for key in ("community", "allowed_networks", "port", "enable_arp_table"):
-        assert key in installer, f"the installer never writes {key}"
+        assert key in written, f"the installer never writes {key}"
         assert key in body, f"the agent never reads {key}"
 
 
@@ -211,18 +220,16 @@ def test_config_is_read_with_bom_tolerance():
 def test_installer_writes_json_without_a_bom():
     """Both ends fixed: the agent tolerates a BOM, and the installer still writes
     a clean file."""
-    installer = (DEPLOY.parent / "packaging" / "msi-configure.ps1").read_text(
-        encoding="utf-8-sig")
-    # Anchor on the write itself, not on the first mention of the file name.
-    # Looking for the name found an earlier reference in the migration block and
-    # inspected the wrong region entirely.
-    i = installer.index("[IO.File]::WriteAllText")
-    block = installer[i:i + 400]
-    assert "config.json" in block, \
-        "the anchored block is not the config.json write"
-    assert "UTF8Encoding $false" in block, (
-        "config.json has to be written as UTF-8 without a BOM "
-        "(Set-Content -Encoding UTF8 adds one)")
+    import sys as _sys
+    import tempfile
+    _sys.path.insert(0, str(DEPLOY))
+    import installcfg
+    with tempfile.TemporaryDirectory() as d:
+        path = Path(d) / "config.json"
+        installcfg.write_json(str(path), _installer_config())
+        raw = path.read_bytes()
+    assert not raw.startswith(b"\xef\xbb\xbf"), "config.json has to be written without a BOM"
+    assert json.loads(raw.decode("utf-8"))["community"] == "c"
 
 
 def test_config_is_loaded_before_the_entry_point_reads_cfg():
@@ -328,11 +335,8 @@ def test_the_installer_writes_every_setting_the_agent_reads():
     # Read from the machine at runtime rather than set in the file
     not_written = {"contact", "location"}
 
-    script = (root / "packaging" / "msi-configure.ps1").read_text(encoding="utf-8-sig")
-    block = script[script.index("$cfg = [ordered]@{"):]
-    block = block[:block.index("\n}")]
-
-    missing = sorted(k for k in keys - not_written if k not in block)
+    written = _installer_config()
+    missing = sorted(k for k in keys - not_written if k not in written)
     assert not missing, (
         "the installer does not write these, so an operator reading config.json "
         f"cannot tell they exist: {missing}")
@@ -351,16 +355,20 @@ def test_an_upgrade_keeps_what_the_operator_set():
     community and allowed_networks are excluded on purpose: they arrive as MSI
     properties, which are mandatory, so an upgrade always states them.
     """
-    from pathlib import Path as _P
-
-    script = (_P(__file__).resolve().parents[1] / "packaging" / "msi-configure.ps1"
-              ).read_text(encoding="utf-8-sig")
-    assert "ConvertFrom-Json" in script, "the existing file has to be read first"
-    for key in ("port", "enable_arp_table", "rate_pps", "rate_burst", "v3_only"):
-        assert f"'{key}'" in script, f"{key} has to survive an upgrade"
-    assert "Keep 'v3_only'" in script, (
-        "v3_only above all: an upgrade must not re-enable v2c on a site that "
-        "turned it off")
-    # And it has to say what it kept, or the operator cannot tell an upgrade
-    # preserved their settings from one that quietly reset them.
-    assert "keeping settings from the existing configuration" in script
+    import sys as _sys
+    _sys.path.insert(0, str(DEPLOY))
+    import installcfg
+    old = {"port": 1161, "enable_arp_table": True, "rate_pps": 7, "rate_burst": 70,
+           "v3_only": True}
+    log = installcfg.Log(None)
+    cfg = installcfg.build_config("c", ["10.0.0.0/24"], old, log)
+    for key, value in old.items():
+        assert cfg[key] == value, f"{key} did not survive an upgrade"
+    # v3_only above all: an upgrade must not re-enable v2c on a site that turned
+    # it off. And it has to say what it kept, or the operator cannot tell an
+    # upgrade that preserved their settings from one that quietly reset them.
+    assert log.lines == ["keeping settings from the existing configuration: "
+                         "enable_arp_table=True, port=1161, rate_burst=70, "
+                         "rate_pps=7, v3_only=True"]
+    fresh = installcfg.build_config("c", ["10.0.0.0/24"], None, installcfg.Log(None))
+    assert fresh["v3_only"] is False and fresh["port"] == 161

@@ -5,8 +5,7 @@ description: Naming and paths, and the encoding rules that came out of real bugs
 ---
 
 [← 回到說明文件首頁](https://jasoncheng7115.github.io/jt-snmpd/) ·
-[English](https://jasoncheng7115.github.io/jt-snmpd/naming-and-paths.html) | **繁體中文**
-
+[English](https://jasoncheng7115.github.io/jt-snmpd/naming-and-paths.html) | **繁體中文** | [日本語](https://jasoncheng7115.github.io/jt-snmpd/naming-and-paths_ja.html)
 # 命名與路徑定案
 
 
@@ -50,8 +49,7 @@ LibreNMS 會刪掉每一個 port 重新探索，歷史 RRD 一起失去對應；
 
 ```
 %ProgramFiles%\jt-snmpd\          ← 程式本體，唯讀。不放 ProgramData
-    jt-snmpd.exe
-    msi-configure.ps1                   安裝與解除安裝時由 MSI 呼叫
+    jt-snmpd.exe                        服務本體，也是安裝時的設定步驟
     _internal\                          PyInstaller one-folder 執行環境
     jt-snmpdctl.exe                     （規劃）管理 CLI
     mibs\                               （規劃）MIB 檔，供 LibreNMS / snmpwalk

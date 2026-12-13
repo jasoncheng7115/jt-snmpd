@@ -131,10 +131,20 @@ jobs:
           wix extension add -g WixToolset.UI.wixext/5.0.2
 
       - name: Build the MSI
+        # Both languages, on every push. The reason the MSI is built here at all
+        # is that building it only at tag time made the first Windows build of a
+        # release happen during the release, and a tag that could not be built
+        # was pushed. A Japanese installer that is only ever built at tag time
+        # would reintroduce exactly that.
         shell: pwsh
         run: |
           $env:PATH = "$env:USERPROFILE\.dotnet\tools;$env:PATH"
-          $out = .\packaging\build-msi.ps1 2>&1 | Out-String
+          $out = ""
+          foreach ($culture in @("en-us", "ja-jp")) {
+            Write-Host "=== building $culture ==="
+            $out += .\packaging\build-msi.ps1 -Culture $culture 2>&1 | Out-String
+            if ($LASTEXITCODE -ne 0) { break }
+          }
           Write-Host $out
           if ($LASTEXITCODE -ne 0) {
             foreach ($l in ($out -split "`n")) {
@@ -155,7 +165,7 @@ jobs:
         # the ControlEvent table out of the artefact instead.
         shell: pwsh
         run: |
-          $msi = (Get-ChildItem dist\jt-snmpd-*-x64.msi | Select-Object -First 1).FullName
+          $msi = (Get-ChildItem dist\jt-snmpd-*-x64.msi | Where-Object { $_.Name -notmatch '-ja-x64\.msi$' } | Select-Object -First 1).FullName
           $bt  = [char]96
           $si = New-Object -ComObject WindowsInstaller.Installer
           $db = $si.GetType().InvokeMember('OpenDatabase','InvokeMethod',$null,$si,@([string]$msi,[int]0))
@@ -197,7 +207,7 @@ jobs:
         # was still wrong on a real machine.
         shell: pwsh
         run: |
-          $msi = (Get-ChildItem dist\jt-snmpd-*-x64.msi | Select-Object -First 1).FullName
+          $msi = (Get-ChildItem dist\jt-snmpd-*-x64.msi | Where-Object { $_.Name -notmatch '-ja-x64\.msi$' } | Select-Object -First 1).FullName
           $bt  = [char]96
           $si  = New-Object -ComObject WindowsInstaller.Installer
           $db  = $si.GetType().InvokeMember('OpenDatabase','InvokeMethod',$null,$si,@([string]$msi,[int]0))
@@ -226,7 +236,7 @@ jobs:
         # reading the Property table of the artefact can.
         shell: pwsh
         run: |
-          $msi = (Get-ChildItem dist\jt-snmpd-*-x64.msi | Select-Object -First 1).FullName
+          $msi = (Get-ChildItem dist\jt-snmpd-*-x64.msi | Where-Object { $_.Name -notmatch '-ja-x64\.msi$' } | Select-Object -First 1).FullName
           $bt  = [char]96
           $si  = New-Object -ComObject WindowsInstaller.Installer
           $db  = $si.GetType().InvokeMember('OpenDatabase','InvokeMethod',$null,$si,@([string]$msi,[int]0))

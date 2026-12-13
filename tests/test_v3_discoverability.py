@@ -34,6 +34,22 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 
+# The wizard's own strings moved into per-culture localisation files when
+# Japanese was added, so asserting against the WiX source no longer proves
+# anything a user sees. These assertions follow the text to where it now lives,
+# and they run for **every** culture: an installer that signposts SNMPv3 in
+# English and silently drops it in Japanese would be the same defect this file
+# was written for, reintroduced one translation later.
+WIX = ROOT / "packaging" / "wix"
+CULTURES = ("en-us", "ja-jp")
+
+
+def _loc(culture: str) -> dict[str, str]:
+    from xml.etree import ElementTree
+    ns = {"wxl": "http://wixtoolset.org/schemas/v4/wxl"}
+    root = ElementTree.parse(WIX / f"{culture}.wxl").getroot()
+    return {e.attrib["Id"]: e.attrib.get("Value", "") for e in root.findall("wxl:String", ns)}
+
 
 @pytest.fixture(scope="module")
 def wxs() -> str:
@@ -46,17 +62,32 @@ def test_the_completion_page_points_at_snmpv3(wxs: str):
     assert 'Id="WIXUI_EXITDIALOGOPTIONALTEXT"' in wxs
     block = wxs[wxs.index('Id="WIXUI_EXITDIALOGOPTIONALTEXT"'):]
     block = block[:block.index("/>")]
-    assert "SNMPv3" in block
-    assert "user add" in block, "naming the command is the point; a reader who is "\
-        "told a feature exists but not how to reach it is no better off"
+    assert "!(loc.JtExitDialogText)" in block, (
+        "the completion text must come from a localisation file, or only the "
+        "English installer signposts SNMPv3")
+    for culture in CULTURES:
+        text = _loc(culture)["JtExitDialogText"]
+        assert "SNMPv3" in text, f"{culture}: the completion page never names SNMPv3"
+        assert "user add" in text, (
+            f"{culture}: naming the command is the point; a reader who is told a "
+            "feature exists but not how to reach it is no better off")
 
 
 def test_the_settings_page_says_v3_exists(wxs: str):
     """The page that asks who may query the host is where its absence is most
-    likely to be read as 'not supported'."""
+    likely to be read as 'not supported'.
+
+    This assertion used to read the WiX source for the string "SNMPv3". After
+    the strings moved into localisation files it kept passing -- on the comment
+    above the control, not on anything rendered. A green test matching a comment
+    is worse than no test, so it now resolves the control's text per culture.
+    """
     dlg = wxs[wxs.index('<Dialog Id="JtSettingsDlg"'):]
     dlg = dlg[:dlg.index("</Dialog>")]
-    assert "SNMPv3" in dlg
+    assert "!(loc.JtV3Hint)" in dlg, "the settings page no longer renders the v3 hint"
+    for culture in CULTURES:
+        assert "SNMPv3" in _loc(culture)["JtV3Hint"], (
+            f"{culture}: the settings page never names SNMPv3")
 
 
 def test_the_installer_still_does_not_collect_a_passphrase(wxs: str):

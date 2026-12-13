@@ -5,8 +5,7 @@ description: What must be true before anything is pushed or published
 ---
 
 [← All documentation](https://jasoncheng7115.github.io/jt-snmpd/) ·
-**English** | [繁體中文](https://jasoncheng7115.github.io/jt-snmpd/release-checklist_zh-TW.html)
-
+**English** | [繁體中文](https://jasoncheng7115.github.io/jt-snmpd/release-checklist_zh-TW.html) | [日本語](https://jasoncheng7115.github.io/jt-snmpd/release-checklist_ja.html)
 # Release and publication checklist
 
 Public repository: <https://github.com/jasoncheng7115/jt-snmpd>

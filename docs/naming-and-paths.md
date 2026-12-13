@@ -5,8 +5,7 @@ description: Naming and paths, and the encoding rules that came out of real bugs
 ---
 
 [← All documentation](https://jasoncheng7115.github.io/jt-snmpd/) ·
-**English** | [繁體中文](https://jasoncheng7115.github.io/jt-snmpd/naming-and-paths_zh-TW.html)
-
+**English** | [繁體中文](https://jasoncheng7115.github.io/jt-snmpd/naming-and-paths_zh-TW.html) | [日本語](https://jasoncheng7115.github.io/jt-snmpd/naming-and-paths_ja.html)
 # Naming and paths
 
 ## Naming
@@ -55,8 +54,7 @@ do not exist yet.
 
 ```
 %ProgramFiles%\jt-snmpd\            <- the program, read-only. Never ProgramData
-    jt-snmpd.exe
-    msi-configure.ps1                   called by the MSI on install and uninstall
+    jt-snmpd.exe                        the service; also the installer's configuration step
     _internal\                          the PyInstaller one-folder runtime
     jt-snmpdctl.exe                     (planned) management CLI
     mibs\                               (planned) MIB files, for LibreNMS and snmpwalk

@@ -20,7 +20,13 @@ param(
     [string]$Version  = "",
     [string]$BuildDir = "build\jt-snmpd",
     [string]$OutDir   = "dist",
-    [string]$DotnetRoot = "C:\jtdev\dotnet"
+    [string]$DotnetRoot = "C:\jtdev\dotnet",
+    # Which language the wizard speaks. The strings live in packaging\wix\<culture>.wxl,
+    # not in the WiX source, because the program itself ships in English only and a
+    # test enforces that over deploy\, packaging\ and the .wxs. Localisation data is
+    # not program source; see the header of en-us.wxl.
+    [ValidateSet("en-us","ja-jp")]
+    [string]$Culture  = "en-us"
 )
 
 $ErrorActionPreference = 'Continue'
@@ -140,17 +146,16 @@ foreach ($f in $files) {
 "@)
 }
 
-# The custom action script itself also goes into the installation directory
-$cfgScript = Join-Path $PSScriptRoot 'msi-configure.ps1'
-if (-not (Test-Path $cfgScript)) {
-    Write-Host "[FAIL] msi-configure.ps1 not found" -ForegroundColor Red
+# The installer's configuration step is `jt-snmpd.exe configure`, which is in
+# the bundle above. There is deliberately no script to add here any more: until
+# 1.1.3 this put msi-configure.ps1 into the installation directory, the MSI ran
+# it through powershell.exe -ExecutionPolicy Bypass, and Avast blocked it as
+# IDP.Generic. Its source is deploy\installcfg.py, fingerprinted below.
+$cfgSource = Join-Path $SrcDir 'installcfg.py'
+if (-not (Test-Path $cfgSource)) {
+    Write-Host "[FAIL] installcfg.py not found next to jt_agent.py ($SrcDir)" -ForegroundColor Red
     exit 1
 }
-$components.Add(@"
-      <Component Id="c_msi_configure" Directory="INSTALLFOLDER" Guid="*">
-        <File Id="f_msi_configure" Source="$($cfgScript.Replace('&','&amp;'))" KeyPath="yes" />
-      </Component>
-"@)
 
 $frag = @"
 <?xml version="1.0" encoding="UTF-8"?>
@@ -211,12 +216,34 @@ if (Test-Path $brandIcon) {
     [IO.File]::WriteAllBytes($icon, $ico)
 }
 
+# --- Language ----------------------------------------------------------------
+# ProductLanguage has to match the strings actually compiled in, or the MSI
+# claims a language it does not speak and Windows Installer picks its summary
+# code page from the wrong one.
+#
+# English keeps the unsuffixed file name it has always had. Released download
+# links, GPO packages and every install instruction already written point at it,
+# and renaming the artefact to make room for a second one would break all of
+# them to solve a problem nobody has.
+$lcids = @{ "en-us" = 1033; "ja-jp" = 1041 }
+$lcid = $lcids[$Culture]
+$suffix = if ($Culture -eq "en-us") { "" } else { "-" + $Culture.Split("-")[0] }
+$locFile = Join-Path $PSScriptRoot "wix\$Culture.wxl"
+if (-not (Test-Path $locFile)) {
+    Write-Host "[FAIL] localisation file not found: $locFile" -ForegroundColor Red
+    exit 1
+}
+Write-Host "[*] culture: $Culture (ProductLanguage=$lcid), strings from $(Split-Path $locFile -Leaf)"
+
 # --- Build -------------------------------------------------------------------
-$msi = Join-Path $OutDir "jt-snmpd-$Version-x64.msi"
+$msi = Join-Path $OutDir "jt-snmpd-$Version$suffix-x64.msi"
 Write-Host "[*] wix build ..."
 & $wix build `
     -arch x64 `
+    -culture $Culture `
+    -loc $locFile `
     -d "ProductVersion=$Version" `
+    -d "ProductLanguage=$lcid" `
     -d "IconFile=$icon" `
     -d "UiDir=$(Join-Path $PSScriptRoot 'wix')" `
     -ext WixToolset.Util.wixext `
@@ -261,7 +288,7 @@ Copy-Item "$msi.sha256" $archive -Force
 $commit = (& git rev-parse --short HEAD 2>$null)
 $mb = [math]::Round((Get-Item $msi).Length / 1MB, 1)
 
-# Source fingerprints: one machine once held two copies of msi-configure.ps1
+# Source fingerprints: one machine once held two copies of the configure script
 # (the repository root and packaging\), and $PSScriptRoot decided which was used.
 # Editing the one that was not used meant the fix never reached the MSI, while
 # the build succeeded and the version number advanced as usual. The hashes are
@@ -280,7 +307,7 @@ function SrcHash { param($p)
     "size      ${mb} MB"
     ""
     "-- source fingerprints (first 16 hex of SHA-256) --"
-    "configure $(SrcHash $cfgScript)"
+    "configure $(SrcHash $cfgSource)"
     "wxs       $(SrcHash (Join-Path $PSScriptRoot 'wix\jt-snmpd.wxs'))"
     "agent     $(SrcHash (Join-Path $SrcDir 'jt_agent.py'))"
 ) | Set-Content (Join-Path $archive 'BUILDINFO.txt') -Encoding UTF8

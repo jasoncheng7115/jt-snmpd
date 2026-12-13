@@ -9,6 +9,106 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [Unreleased]
+
+### Added
+
+- **A Japanese installer, and the documentation in Japanese.** Each release now
+  also carries `jt-snmpd-<version>-ja-x64.msi`, the same installer with a
+  Japanese installation wizard; what it installs is identical, and the English
+  `jt-snmpd-<version>-x64.msi` keeps its name, so existing download links and
+  GPO packages are unaffected. Every documentation page has a Japanese version,
+  linked from the language switcher at the top of each page. The translation
+  has not been reviewed by a native speaker, says so on every page, and the
+  English page governs where the two differ.
+
+### Changed
+
+- **The installer no longer runs PowerShell.** Its configuration step, which
+  registers the service, writes `config.json`, takes over the built-in SNMP
+  service and adds the firewall rules, used to be `msi-configure.ps1`, started
+  as `powershell.exe -ExecutionPolicy Bypass`. Avast blocked that script as
+  `IDP.Generic` on a customer machine: launched from an installer under Bypass,
+  it stopped a Windows service, reset a directory's permissions and opened the
+  firewall, which is also what a malicious installer does. All of that was
+  necessary, so none of it was dropped. The same work is now done by
+  `jt-snmpd.exe configure` and `jt-snmpd.exe unconfigure`, through the Windows
+  APIs directly, without starting PowerShell, `sc.exe`, `netsh` or any other
+  process. The installation log is still
+  `%ProgramData%\jt-snmpd\logs\msi-configure.log`, with the same lines.
+  There is also no separate script to sign any more.
+
+### Fixed
+
+- **The agent could stop answering SNMP for good, with the service still
+  Running and nothing in the log.** On Windows, Python's asyncio stops
+  receiving on a UDP socket after a single receive error and reports it to a
+  handler that does nothing by default. The usual error is a reply sent to a
+  manager that had already given up and closed its port, which Windows reports
+  as a connection reset on the next receive. A Windows 11 host stopped
+  answering this way 29 hours after boot and stayed silent until the service
+  was restarted by hand. Three layers now: that ICMP report is no longer
+  turned into a receive error; any other receive error is logged and receiving
+  continues; and the agent sends itself an SNMP request over loopback every
+  minute and, after three in a row go unanswered, exits so that the service
+  recovery actions restart it.
+
+- **The agent could hold most of a host's processors for hours, and could not
+  be stopped.** On a Windows 11 laptop, from boot, three Windows thread-pool
+  threads inside the agent's process held three of its four logical
+  processors, about 80% of the time in kernel mode, while SNMP was still
+  answered as usual; the service also stopped answering the Service Control
+  Manager, so stopping it timed out, and it took a restart by hand. A trace of
+  the process showed why: every time the threads asked Windows for work, the
+  handle they passed named a different kind of object, the call failed, and
+  they asked again at once. Something in the process had closed a handle it
+  did not own. The cause is in Python, not in the agent: on Windows,
+  `platform.uname()` asks WMI, and when WMI is slow, as it is at boot, the
+  Python function gives up and returns while the query it started carries on
+  and later closes a handle through memory that by then belongs to something
+  else. pysnmp calls it while the agent starts. This was reproduced on the
+  same laptop: with WMI held up for under a second while the agent's startup
+  code ran, Python's query thread used an already-closed handle in 15 runs out
+  of 15, and with the fix there were no WMI queries and no errors. The faulty Python component
+  is now left out of the package altogether, and the build fails if it is
+  ever found there again. Before pysnmp is loaded, the agent makes Python
+  answer such questions from Windows' version information, the registry and
+  environment variables instead, and stops it from falling back to running
+  `cmd /c ver`, so the agent still starts no processes (two WMI queries were
+  made before, measured on Windows 11; none now). As a safeguard against anything similar,
+  the agent also measures its own processor time once a minute, and after five
+  minutes in a row above half a processor, which it never needs (it normally
+  uses about 1%, and 23% under heavy polling), it writes why to its log and
+  ends, so the service recovery actions restart it. Its failure exit no longer
+  depends on the Service Control Manager answering either: if reporting the
+  failure hangs, the process ends after 15 seconds anyway, which Windows
+  treats as a failure as well.
+
+- **NVMe drives reported no temperature, and wrong health values.** The
+  NVMe health log was read 8 bytes early: Windows counts the data offset from
+  the start of the protocol-specific block, and the agent counted it from the
+  start of the buffer. The drive temperature came out as 0 and was dropped as
+  "not reported", Endurance Used read 0 % on a drive at 10 %, and power-on
+  hours were multiplied by 2^64. Unsafe shutdowns and media errors were also
+  each read one field late. Found on a Dell Latitude 7330 with a WD SN740;
+  every machine with real sensors before it had a SATA disk, which takes a
+  different path. The available-spare sensor, which was stored under a name
+  nothing read, now appears too.
+
+- **An upgrade from 0.9.5 or earlier, deployed without properties, could take
+  the community and the management networks from the built-in SNMP service**
+  instead of the configuration it already had. The old data directory was
+  carried across only after those two had been decided, so at that point there
+  was no `config.json` at the new location to keep. It is now moved first. This
+  is the same defect 1.1.3 fixed for repairs, on a path no test had walked.
+
+- **The firewall rule opened UDP/161 whatever port was configured.** A machine
+  that had moved the agent to another port kept a rule for a port nothing
+  listened on. The rule now follows `port` in `config.json`. Its name is
+  unchanged, so existing rules are still found and replaced.
+
+---
+
 ## [1.1.3] - 2026-08-29
 
 ### Fixed

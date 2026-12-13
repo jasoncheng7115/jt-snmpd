@@ -5,8 +5,7 @@ description: Authenticated, encrypted polling - how to provision it and what it 
 ---
 
 [← All documentation](https://jasoncheng7115.github.io/jt-snmpd/) ·
-**English** | [繁體中文](https://jasoncheng7115.github.io/jt-snmpd/snmpv3_zh-TW.html)
-
+**English** | [繁體中文](https://jasoncheng7115.github.io/jt-snmpd/snmpv3_zh-TW.html) | [日本語](https://jasoncheng7115.github.io/jt-snmpd/snmpv3_ja.html)
 # SNMPv3
 
 > **Status: verified.** Checked on the wire against net-snmp, which is what

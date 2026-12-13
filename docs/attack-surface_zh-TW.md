@@ -5,8 +5,7 @@ description: Security assessment - what installing jt-snmpd adds to a Windows ho
 ---
 
 [← 回到說明文件首頁](https://jasoncheng7115.github.io/jt-snmpd/) ·
-[English](https://jasoncheng7115.github.io/jt-snmpd/attack-surface.html) | **繁體中文**
-
+[English](https://jasoncheng7115.github.io/jt-snmpd/attack-surface.html) | **繁體中文** | [日本語](https://jasoncheng7115.github.io/jt-snmpd/attack-surface_ja.html)
 # 安全性評估：裝了 jt-snmpd 之後，這台 Windows 多了什麼風險
 
 | 量測項目 | 內容 |

@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  English strings for the installer UI.
+
+  Why these moved out of jt-snmpd.wxs: the program ships in English only, and a
+  test enumerates deploy/, packaging/ and the WiX source for CJK codepoints to
+  keep it that way (tests/test_build_gates.py). That rule exists because a
+  fullwidth full stop once reached a user-visible English error message and the
+  build read as broken. Localisation files are data rather than program source,
+  so a translated string belongs here and the rule over the source stands
+  unchanged.
+
+  Every string a user can see lives in this file, including the three launch
+  conditions and the downgrade message — those reach the console on a /qn
+  install as well, where there is no wizard to read them in.
+-->
+<WixLocalization xmlns="http://wixtoolset.org/schemas/v4/wxl"
+                 Culture="en-US" Codepage="65001"
+                 SummaryInformationCodepage="1252">
+
+  <!-- Shown in the title bar of both custom dialogs. -->
+  <String Id="JtSetupTitle" Value="[ProductName] Setup" />
+
+  <!-- The settings page. -->
+  <String Id="JtSettingsTitle" Value="Monitoring settings" />
+  <String Id="JtSettingsDescription" Value="These two decide who may query this host. Both can be changed afterwards in config.json." />
+
+  <String Id="JtNetLabel" Value="Management networks (required)" />
+  <String Id="JtNetHint" Value="Only these sources may query the agent, for example 10.0.0.0/24. Separate several with commas." />
+
+  <String Id="JtCommLabel" Value="Community string (required)" />
+  <String Id="JtCommHint" Value="Equivalent to a read-only password. Left blank, the installer tries to carry one over from the built-in Windows SNMP service." />
+
+  <String Id="JtKeepMs" Value="Keep the built-in Windows SNMP Service (by default it is disabled and restored on uninstall)" />
+
+  <String Id="JtV3Hint" Value="SNMPv3 is also supported. It is not asked for here because a passphrase would end up in the installer log; it is set up after installation with jt-snmpd.exe user add." />
+
+  <!-- Refusing to continue with no management networks. Deny by default, never
+       Any/Any: an empty list leaves the agent answering loopback only, which is
+       installed but not monitoring. -->
+  <String Id="JtNeedNetworksText" Value="Please enter the management networks. Without them the agent answers local queries only, which means it is installed but not monitoring." />
+
+  <!-- The last screen everyone sees. Someone who installs by double-clicking has
+       no other route to learning SNMPv3 exists: it is not on the settings page,
+       because a passphrase must never become an MSI property. -->
+  <String Id="JtExitDialogText" Value="SNMPv2c is ready to use. SNMPv3 (SHA-256 + AES-128, authPriv) is supported and is set up after installation, because a passphrase must never be passed to an installer: run &quot;jt-snmpd.exe user add librenms&quot; from the installation folder, then restart the service. Full instructions: https://jasoncheng7115.github.io/jt-snmpd/snmpv3.html" />
+
+  <!-- Conditions and errors. These are reached without a wizard too. -->
+  <String Id="JtDowngradeError" Value="A newer version of jt-snmpd is already installed." />
+  <String Id="JtRequireOs" Value="Windows 10 / Server 2016 or newer is required." />
+  <String Id="JtRequireAdmin" Value="Installing jt-snmpd requires administrator rights." />
+  <String Id="JtRequireNetworks" Value="The management networks must be specified, for example: msiexec /i jt-snmpd.msi /qn MANAGEMENTNETWORKS=10.0.0.0/24" />
+
+</WixLocalization>

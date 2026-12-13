@@ -5,8 +5,7 @@ description: The installer is unsigned - what you will see, and how to handle it
 ---
 
 [← All documentation](https://jasoncheng7115.github.io/jt-snmpd/) ·
-**English** | [繁體中文](https://jasoncheng7115.github.io/jt-snmpd/code-signing_zh-TW.html)
-
+**English** | [繁體中文](https://jasoncheng7115.github.io/jt-snmpd/code-signing_zh-TW.html) | [日本語](https://jasoncheng7115.github.io/jt-snmpd/code-signing_ja.html)
 # The installer is not yet code signed
 
 The MSI, and the executable it installs, carry **no Authenticode signature**

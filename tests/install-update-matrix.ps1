@@ -17,10 +17,11 @@
     Two things mislead when testing this, both of which produced a wrong
     conclusion before they were understood:
 
-      * A repair does not replace msi-configure.ps1. It is unversioned, so
-        Windows Installer keeps the copy already on disk, even under
-        REINSTALLMODE=vamus. A repair therefore runs the script installed last
-        time. To test a change to that script, install first.
+      * A repair may not replace the files it runs. Up to 1.1.3 the configure
+        step was msi-configure.ps1, an unversioned file Windows Installer kept
+        even under REINSTALLMODE=vamus, so a repair ran the script installed
+        last time. It now lives in jt-snmpd.exe, which carries no version
+        resource either. To test a change to the configure step, install first.
       * The MSI has to be the one just built. Copying it off a build machine
         before the build finished tests the previous artefact, which is why
         -ExpectMsiSha256 is mandatory here rather than advisory.

@@ -109,6 +109,17 @@ $args = @(
     # errors that field staff and Get-WinEvent actually look at.
     "--hidden-import", "win32evtlog",
     "--hidden-import", "win32evtlogutil",
+    # The installer's configuration step (deploy\installcfg.py, run as
+    # `jt-snmpd.exe configure`) reaches these through lazy imports, so static
+    # analysis does not see them either. --selftest imports every one of them,
+    # so a build that left one out fails here rather than as a 1603 on site.
+    "--hidden-import", "installcfg",
+    "--hidden-import", "win32api",
+    "--hidden-import", "win32con",
+    "--hidden-import", "win32security",
+    "--hidden-import", "ntsecuritycon",
+    "--hidden-import", "pythoncom",
+    "--hidden-import", "win32com.client",
 
     # pysnmp loads MIB modules as **files** at runtime (DirMibSource scans for
     # .py/.pyc), not through import. So collect-all is required to bundle the
@@ -120,6 +131,13 @@ $args = @(
     # system services
     "--icon", (Join-Path (Split-Path -Parent $PSScriptRoot) "docs\brand\jt-snmpd.ico"),
     "--collect-all", "pyasn1",
+
+    # CPython's _wmi keeps a query's state on the caller's stack and, when the
+    # caller has timed out (WMI is slow at boot), closes handles through it
+    # later: on a Windows 11 laptop that closed the thread pool's handle and three threads
+    # spun for hours. Only platform uses it, and jt_agent.py makes platform
+    # answer without it, so it is left out of the package altogether.
+    "--exclude-module", "_wmi",
 
     # version.py, preauth.py, smbios.py and diskhealth.py sit beside the main
     # script, and PyInstaller's module search needs that path added explicitly or
@@ -141,7 +159,11 @@ if (-not (Test-Path $exe)) {
 
 # "The exe exists" is not enough: after a failed build the old one may still be
 # there. The artefact has to be newer than the source, or this is a leftover.
-$srcTime = (Get-Item $Source).LastWriteTime
+# Every module beside the entry script counts, not only the entry script: the
+# installer's configuration step lives in installcfg.py, and a change to it alone
+# must not let a stale exe through.
+$srcTime = (Get-ChildItem (Split-Path -Parent $Source) -Filter *.py |
+            Sort-Object LastWriteTime -Descending | Select-Object -First 1).LastWriteTime
 $exeTime = (Get-Item $exe).LastWriteTime
 if ($exeTime -lt $srcTime) {
     Write-Host "[build] FAILED: the exe ($exeTime) is older than the source ($srcTime) - the build did not run"
@@ -151,6 +173,12 @@ if ($exeTime -lt $srcTime) {
 $files = (Get-ChildItem (Join-Path $OutDir $name) -Recurse -File | Measure-Object).Count
 $mb = [math]::Round(((Get-ChildItem (Join-Path $OutDir $name) -Recurse -File |
         Measure-Object -Property Length -Sum).Sum / 1MB), 1)
+
+$wmi = Get-ChildItem (Join-Path $OutDir $name) -Recurse -File -Filter "_wmi*"
+if ($wmi) {
+    Write-Host "[build] FAILED: _wmi is in the package ($($wmi.FullName -join ', ')); --exclude-module did not take"
+    exit 1
+}
 
 Write-Host "[build] OK exe=$exe files=$files size=${mb}MB"
 

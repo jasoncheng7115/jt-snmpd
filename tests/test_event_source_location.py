@@ -38,7 +38,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 AGENT = ROOT / "deploy" / "jt_agent.py"
-CONFIGURE = ROOT / "packaging" / "msi-configure.ps1"
+CONFIGURE = ROOT / "deploy" / "installcfg.py"
 
 
 @pytest.fixture(scope="module")
@@ -48,7 +48,7 @@ def agent_src() -> str:
 
 @pytest.fixture(scope="module")
 def configure_src() -> str:
-    return CONFIGURE.read_bytes().decode("utf-8-sig")
+    return CONFIGURE.read_text(encoding="utf-8")
 
 
 def test_the_agent_no_longer_logs_through_servicemanager(agent_src: str):
@@ -84,16 +84,20 @@ def test_the_installer_registers_the_source_itself(configure_src: str):
     """A machine upgrading from 1.1.2 already has the key pointing into the old
     folder. Waiting for the agent to fix it on next start is too late: the files
     are replaced first."""
-    assert "EventLog\\\\Application" in configure_src or \
-           "EventLog\\Application" in configure_src
-    assert re.search(r"EventMessageFile", configure_src)
-    assert "EventCreate.exe" in configure_src
-    assert "System32" in configure_src
+    assert "EventLog\\Application" in configure_src
+    reg = configure_src[configure_src.index("def register_event_source"):]
+    reg = reg[:reg.index("def remove_event_source")]
+    assert '"EventMessageFile"' in reg and "REG_EXPAND_SZ" in reg
+    assert r'%SystemRoot%\System32\EventCreate.exe' in reg
+    # And it is done during configure, before the agent ever starts again.
+    fn = configure_src[configure_src.index("def configure("):]
+    assert fn.index("win.register_event_source()") < fn.index("win.start_service(SERVICE_NAME)")
 
 
 def test_the_installer_removes_the_source_on_uninstall(configure_src: str):
-    uninstall = configure_src[:configure_src.index('Log "=== uninstall complete ==="')]
-    assert "event source removed" in uninstall
+    fn = configure_src[configure_src.index("def unconfigure("):]
+    fn = fn[:fn.index('"=== uninstall complete ==="')]
+    assert "win.remove_event_source()" in fn and "event source removed" in fn
 
 
 def test_the_lazily_imported_modules_are_bundled():

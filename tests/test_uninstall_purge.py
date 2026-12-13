@@ -24,146 +24,137 @@ and still reports success. Just after the service stops, a DPAPI blob or the log
 file may still be held briefly; that is not hypothetical.
 
 This file pins two things: file logging stops before the removal, and the result
-is verified afterwards rather than assumed.
+is verified afterwards rather than assumed. Since the configure step moved from
+PowerShell into `deploy/installcfg.py` it pins them by running the uninstall
+against a real temporary directory, rather than by reading the script.
 """
 
 from __future__ import annotations
 
-import re
+import os
 from pathlib import Path
 
-import pytest
+from installcfg_fake import FakeWindows, installcfg, run_configure, run_unconfigure
 
 PKG = Path(__file__).resolve().parent.parent / "packaging"
-CONFIGURE = PKG / "msi-configure.ps1"
-SRC = CONFIGURE.read_text(encoding="utf-8-sig")
+NETS = "--management-networks=10.0.0.0/24"
 
 
-def _purge_block() -> str:
-    """The then branch of `if ($Purge -eq '1') { ... }`.
-
-    Matched by counting braces rather than by finding the first `} else {`: the
-    branch contains a nested if/else of its own, verifying the removal, and the
-    first version of this helper tripped over exactly that.
-    """
-    i = SRC.find("if ($Purge -eq '1')")
-    assert i != -1, "the purge branch is gone"
-    start = SRC.index("{", i)
-    depth = 0
-    for k in range(start, len(SRC)):
-        if SRC[k] == "{":
-            depth += 1
-        elif SRC[k] == "}":
-            depth -= 1
-            if depth == 0:
-                return SRC[start:k + 1]
-    pytest.fail("the purge branch's braces never close")
+def _installed(tmp_path) -> FakeWindows:
+    win = FakeWindows()
+    assert run_configure(tmp_path, win, "--community=c", NETS)[0] == 0
+    return win
 
 
 # --- the log file recreating the directory ----------------------------------
 
-def test_log_writes_are_gated_by_a_flag():
-    """Logging has to be switchable, or any line after the removal recreates the
-    directory."""
-    assert "$script:LogToFile" in SRC, (
-        "Log has no flag to turn it off, so the closing messages after a purge "
-        "recreate logs\\")
-    i = SRC.find("function Log {")
-    body = SRC[i:SRC.find("\n}", i)]
-    assert "if ($script:LogToFile)" in body, "the file write is not guarded by the flag"
-    assert "Add-Content" in body
+def test_purge_leaves_nothing_behind_not_even_its_own_log(tmp_path):
+    """The bug itself: the closing log lines recreated logs\\."""
+    win = _installed(tmp_path)
+    rc, paths, log = run_unconfigure(tmp_path, win, purge="1")
+    assert rc == 0
+    assert not os.path.exists(paths.data_dir), (
+        f"PURGE=1 left {os.listdir(paths.data_dir)} behind")
+    assert "data directory completely removed (PURGE=1)" in log.lines
+    assert log.lines[-1] == "=== uninstall complete ===", "the lines are still written to stdout"
 
 
-def test_file_logging_is_disabled_before_the_delete():
-    """The order carries the meaning: logging off, then delete. The other way
-    round achieves nothing."""
-    block = _purge_block()
-    off = block.find("$script:LogToFile = $false")
-    rm = block.find("Remove-Item $DATA_DIR")
-    assert off != -1, "file logging is not turned off before the purge"
-    assert rm != -1, "the purge branch never deletes the data directory"
-    assert off < rm, "file logging has to be turned off **before** the delete"
+def test_file_logging_is_disabled_before_the_delete(tmp_path):
+    """The order carries the meaning: logging off, then delete."""
+    seen = []
+
+    class Watch(installcfg.Log):
+        def __call__(self, msg):
+            seen.append((msg, self.to_file))
+            super().__call__(msg)
+
+    paths = installcfg.Paths(str(tmp_path / "ProgramData"))
+    os.makedirs(paths.log_dir)
+    installcfg.purge_data(paths, Watch(paths.log), lambda s: None)
+    first = seen[0]
+    assert first[0].startswith("removing the data directory") and first[1] is True
+    assert all(not to_file for _, to_file in seen[1:])
 
 
 def test_log_dir_lives_inside_data_dir():
-    """The premise of the two assertions above: the log really is inside the
-    directory being purged.
-
-    If the log ever moves to %TEMP% they stop being necessary, but that should be
-    a decision someone made rather than a drift nobody noticed.
-    """
-    assert "$LOG_DIR     = Join-Path $DATA_DIR 'logs'" in SRC.replace("  ", " ").replace(
-        "$LOG_DIR = Join-Path $DATA_DIR 'logs'", "$LOG_DIR     = Join-Path $DATA_DIR 'logs'"
-) or re.search(r"\$LOG_DIR\s*=\s*Join-Path \$DATA_DIR 'logs'", SRC), (
-        "if the log location changes, revisit whether the purge still needs to "
-        "turn logging off")
+    """The premise of the test above: the log really is inside the directory
+    being purged. If the log ever moves to %TEMP% the guard stops being
+    necessary, but that should be a decision rather than a drift."""
+    p = installcfg.Paths("/pd")
+    assert p.log.startswith(p.data_dir + os.sep)
 
 
 # --- success must not be claimed without checking ---------------------------
 
-def test_purge_verifies_the_directory_is_actually_gone():
-    """Nothing is reported that has not been verified."""
-    block = _purge_block()
-    assert "Test-Path $DATA_DIR" in block, (
-        "the directory has to be confirmed gone, not inferred from Remove-Item "
-        "not raising")
-
-
-def test_purge_retries_because_files_may_still_be_locked():
-    """Just after the service stops, a DPAPI blob or the log may still be held."""
-    block = _purge_block()
-    assert re.search(r"foreach \(\$attempt in 1\.\.\d+\)", block), "the purge does not retry"
-    assert "Start-Sleep" in block, "there is no wait between retries"
-
-
-def test_failed_purge_is_reported_not_swallowed():
-    """A failure has to leave a warning: debris makes the next installation
+def test_a_failed_purge_is_reported_not_swallowed(tmp_path, monkeypatch):
+    """Just after the service stops, a DPAPI blob or the log may still be held.
+    A failure has to leave a warning: debris makes the next installation
     inherit the old state."""
-    block = _purge_block()
-    assert "WARN" in block, "a failed purge has to be reported as a warning"
-    ok = block.find('Log "data directory completely removed')
-    assert ok != -1, "the success message is gone"
-    # The success message has to sit inside the branch where $purged is true
-    assert "if ($purged)" in block, "the success message is not conditional on the check"
-    assert block.find("if ($purged)") < ok, "the success message must not be unconditional"
+    paths = installcfg.Paths(str(tmp_path / "ProgramData"))
+    os.makedirs(paths.state_dir)
+    Path(paths.state_dir, "index-map.json").write_text("{}")
+    monkeypatch.setattr(installcfg, "_rmtree", lambda p: None)   # every delete fails
+    sleeps = []
+    log = installcfg.Log(None)
+    installcfg.purge_data(paths, log, sleeps.append)
+    assert len(sleeps) == 5, "the purge does not retry"
+    assert "data directory completely removed (PURGE=1)" not in log.lines
+    assert log.lines[-1].startswith("WARN data directory not fully removed; ")
+
+
+def test_a_purge_that_succeeds_on_a_retry_reports_success(tmp_path, monkeypatch):
+    paths = installcfg.Paths(str(tmp_path / "ProgramData"))
+    os.makedirs(paths.state_dir)
+    real, tries = installcfg._rmtree, []
+
+    def flaky(p):
+        tries.append(p)
+        if len(tries) > 2:
+            real(p)
+    monkeypatch.setattr(installcfg, "_rmtree", flaky)
+    log = installcfg.Log(None)
+    installcfg.purge_data(paths, log, lambda s: None)
+    assert log.lines[-1] == "data directory completely removed (PURGE=1)"
 
 
 # --- the default, without PURGE ---------------------------------------------
 
-def test_default_uninstall_keeps_data_dir():
+def test_default_uninstall_keeps_data_dir(tmp_path):
     """Keeping it by default is deliberate.
 
     Customers troubleshoot by removing and reinstalling. Clearing the index map
     makes LibreNMS rediscover everything and orphans the existing RRDs.
     """
-    i = SRC.find("if ($Purge -eq '1')")
-    assert i != -1, "the purge branch is gone"
-    # Anchor on the end of the uninstall block. This used to look for a Chinese
-    # log line that had since been translated, so find() returned -1, the slice
-    # ran to the end of the file, and the assertion below was checking the whole
-    # script rather than the else branch. It passed for the wrong reason.
-    j = SRC.find('Log "=== uninstall complete ==="', i)
-    assert j != -1, "the uninstall-complete marker moved; this test is looking at the wrong region"
-    tail = SRC[i:j]
-    else_i = tail.find("} else {")
-    assert else_i != -1
-    else_block = tail[else_i:]
-    # $DATA_DIR_OLD starts with $DATA_DIR, so a plain substring test matches the
-    # migration's own cleanup and reports a deletion that is not there.
-    assert not re.search(r"Remove-Item \$DATA_DIR(?!_)", else_block), (
-        "a default uninstall must not delete the data directory")
-    assert "data directory kept" in else_block
+    win = _installed(tmp_path)
+    paths = installcfg.Paths(str(tmp_path / "ProgramData"))
+    Path(paths.state_dir, "index-map.json").write_text('{"next_if_index": 3}')
+    rc, paths, log = run_unconfigure(tmp_path, win)
+    assert rc == 0
+    assert Path(paths.state_dir, "index-map.json").read_text() == '{"next_if_index": 3}'
+    assert f"data directory kept: {paths.data_dir}" in log.lines
 
 
-def test_uninstall_restores_builtin_snmp():
+def test_anything_but_one_keeps_the_data(tmp_path):
+    for value in ("0", "", "yes", "true"):
+        win = _installed(tmp_path)
+        _, paths, _ = run_unconfigure(tmp_path, win, purge=value)
+        assert os.path.exists(paths.config), f"PURGE={value!r} deleted the data"
+
+
+def test_uninstall_restores_builtin_snmp(tmp_path):
     """On a machine whose built-in SNMP we took over, removal has to put back
     both its start type and whether it was running."""
-    assert "Set-Service -Name SNMP -StartupType $orig" in SRC
-    assert "original_status" in SRC, "the restore ignores whether it had been running"
+    win = FakeWindows(ms_snmp={"status": "Running", "start_type": "Manual", "pid": 5},
+                      ms_cfg={"communities": {"ro": 4}})
+    run_configure(tmp_path, win, NETS)
+    run_unconfigure(tmp_path, win, purge="1")
+    assert win.services["SNMP"]["start_type"] == "Manual"
+    assert win.services["SNMP"]["status"] == "Running"
 
 
 def test_purge_property_is_secured_or_documented():
-    """PURGE is destructive, and it has to be declared in the wxs or the custom
-    action never sees it."""
+    """PURGE is destructive, and it has to be declared in the wxs and passed to
+    the custom action, or PURGE=1 does nothing."""
     wxs = (PKG / "wix" / "jt-snmpd.wxs").read_text(encoding="utf-8-sig")
     assert "PURGE" in wxs, "the wxs declares no PURGE property, so PURGE=1 does nothing"
+    assert "&quot;--purge=[PURGE]&quot;" in wxs

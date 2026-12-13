@@ -5,15 +5,14 @@ description: Server 2016 / 2019 / 2022 / 2025 之間的差異，以及哪些差�
 ---
 
 [← 回說明文件首頁](https://jasoncheng7115.github.io/jt-snmpd/) ·
-[English](https://jasoncheng7115.github.io/jt-snmpd/windows-server-notes.html) | **繁體中文**
-
+[English](https://jasoncheng7115.github.io/jt-snmpd/windows-server-notes.html) | **繁體中文** | [日本語](https://jasoncheng7115.github.io/jt-snmpd/windows-server-notes_ja.html)
 # 部署到 Windows Server
 
 已在 **Windows Server 2016 Standard（build 14393）的網域控制站**上實測：
 40 項安裝生命週期檢查全過、從內建 SNMP Service 的移轉正常、
 agent 回報的是網域控制站那一支 `sysObjectID`。
 以下標示**實測**的都來自那台機器；標示**文件**的來自 Microsoft，
-**尚未在此重現** —— 2019、2022、2025 都還沒有測過。
+**尚未在此重現**。Server 2022 另外在一台獨立伺服器上實測過(見下表);2019 與 2025 還沒有測過。
 
 ---
 

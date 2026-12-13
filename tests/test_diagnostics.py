@@ -173,10 +173,14 @@ def test_normal_stop_is_not_treated_as_a_crash():
 def test_recovery_is_configured_by_the_installer():
     """The program exiting is only half of it; the installer has to have
     configured the recovery actions for the path to exist at all."""
-    cfg = (Path(__file__).resolve().parent.parent / "packaging"
-           / "msi-configure.ps1").read_text(encoding="utf-8-sig")
-    assert "sc.exe failure" in cfg, "no service recovery actions are configured"
-    assert "failureflag" in cfg, "without failureflag, a non-zero exit does not trigger recovery"
+    src = (Path(__file__).resolve().parent.parent / "deploy"
+           / "installcfg.py").read_text(encoding="utf-8")
+    i = src.index("def set_recovery")
+    body = src[i:src.index("\n    def ", i + 1)]
+    assert "SERVICE_CONFIG_FAILURE_ACTIONS," in body, "no service recovery actions are configured"
+    assert "SERVICE_CONFIG_FAILURE_ACTIONS_FLAG, True" in body, (
+        "without the failure-actions flag, a non-zero exit does not trigger recovery")
+    assert "set_recovery" in src[src.index("def configure"):], "recovery is never set"
 
 
 # --- where the log lives has to be answerable -------------------------------

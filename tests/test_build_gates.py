@@ -148,23 +148,20 @@ def test_the_shipped_program_is_english_only():
 
 
 def test_the_installer_log_reads_the_same_on_any_windows():
-    """Windows' service cmdlets print a progress warning naming the service by
-    its **localised display name**. On a Traditional Chinese install that puts
-    a line of Chinese into this project's own installation log and into the
-    msiexec log; on a German one it puts German there.
+    """Windows' service cmdlets printed a progress warning naming the service by
+    its **localised display name**. On a Traditional Chinese install that put a
+    line of Chinese into this project's own installation log and into the
+    msiexec log; on a German one it put German there.
 
-    The program ships in English only, so those warnings are suppressed and
-    what the script logs itself is what appears. This is not hiding failures:
-    -ErrorAction is separate, and the outcome is logged in English either way.
+    The configure step no longer goes through those cmdlets at all: it reads
+    service state as numbers from the Win32 API and names it itself, in
+    English, in the spelling the PowerShell version's restore records used.
     """
+    import sys as _sys
     from pathlib import Path as _P
-    import re as _re
-
-    cfg = (_P(__file__).resolve().parents[1] / "packaging" / "msi-configure.ps1"
-           ).read_text(encoding="utf-8-sig")
-    assert "$WarningPreference = 'SilentlyContinue'" in cfg, (
-        "set it once at the top so a new call site cannot forget")
-    for call in _re.finditer(r"^\s*(Stop|Start|Restart)-Service\b.*$", cfg, _re.M):
-        line = call.group(0)
-        assert "-WarningAction SilentlyContinue" in line, (
-            f"this call will print a localised warning into the log: {line.strip()}")
+    _sys.path.insert(0, str(_P(__file__).resolve().parents[1] / "deploy"))
+    import installcfg
+    for table in (installcfg._STATUS, installcfg._START_TYPE, installcfg._START_MODE):
+        assert all(v.isascii() for v in table.values())
+    assert installcfg._START_TYPE[2] == "Automatic" and installcfg._START_TYPE[4] == "Disabled", (
+        "restore records written by 1.1.3 hold Get-Service's spelling; uninstall reads them back")

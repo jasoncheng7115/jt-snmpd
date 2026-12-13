@@ -5,8 +5,7 @@ description: Compared with the built-in SNMP Service, table by table
 ---
 
 [← 回到說明文件首頁](https://jasoncheng7115.github.io/jt-snmpd/) ·
-[English](https://jasoncheng7115.github.io/jt-snmpd/comparison-vs-builtin-snmp.html) | **繁體中文**
-
+[English](https://jasoncheng7115.github.io/jt-snmpd/comparison-vs-builtin-snmp.html) | **繁體中文** | [日本語](https://jasoncheng7115.github.io/jt-snmpd/comparison-vs-builtin-snmp_ja.html)
 # jt-snmpd 與 Windows 內建 SNMP Service 對照
 
 > **為什麼不直接重建 Net-SNMP for Windows?** 那個選項評估過，結論與理由（含 Net-SNMP 上游自己的故障史）寫在 [ADR-0001](https://jasoncheng7115.github.io/jt-snmpd/adr/0001-why-not-net-snmp_zh-TW.html)。

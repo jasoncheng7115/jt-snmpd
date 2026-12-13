@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Japanese strings for the installer UI. Paired with en-us.wxl; every Id there
+  has to exist here, or the Japanese build falls back to the Id itself and ships
+  a dialog reading "JtNetHint". A test asserts the two files carry the same set.
+
+  Translated without a native reviewer. The documentation says so on every
+  Japanese page and asks for corrections; the same caveat applies to these
+  strings. Corrections are welcome at the project's issue tracker.
+
+  The control widths in jt-snmpd.wxs were measured against the English text.
+  Japanese runs shorter per line here, but that is a claim about rendering and
+  rendering claims only hold once somebody has looked at the dialog — see the
+  wizard walkthrough in TEST_PLAN.md before calling this verified.
+
+  This file is deliberately not covered by the English-only source rule: it is
+  localisation data, not program source. See the header of en-us.wxl.
+-->
+<WixLocalization xmlns="http://wixtoolset.org/schemas/v4/wxl"
+                 Culture="ja-JP" Codepage="65001"
+                 SummaryInformationCodepage="932">
+
+  <String Id="JtSetupTitle" Value="[ProductName] セットアップ" />
+
+  <String Id="JtSettingsTitle" Value="監視の設定" />
+  <String Id="JtSettingsDescription" Value="この 2 つで、このホストに問い合わせできる相手が決まります。どちらもインストール後に config.json で変更できます。" />
+
+  <String Id="JtNetLabel" Value="管理ネットワーク (必須)" />
+  <String Id="JtNetHint" Value="ここに指定した送信元だけがエージェントに問い合わせできます (例: 10.0.0.0/24)。複数指定する場合はカンマで区切ります。" />
+
+  <String Id="JtCommLabel" Value="コミュニティ文字列 (必須)" />
+  <String Id="JtCommHint" Value="読み取り専用のパスワードに相当します。空欄のままにすると、Windows 標準の SNMP サービスからの引き継ぎを試みます。" />
+
+  <String Id="JtKeepMs" Value="Windows 標準の SNMP サービスを残す (既定では無効化し、アンインストール時に元に戻します)" />
+
+  <String Id="JtV3Hint" Value="SNMPv3 にも対応しています。パスフレーズがインストーラーのログに残るため、ここでは入力を求めません。インストール後に jt-snmpd.exe user add で設定します。" />
+
+  <String Id="JtNeedNetworksText" Value="管理ネットワークを入力してください。指定がないとエージェントはローカルからの問い合わせにしか応答しないため、インストールは完了していても監視はされない状態になります。" />
+
+  <!-- Points at the Japanese page, not the English one. A Japanese installer
+       that ends by linking to English documentation has stopped being localised
+       one step before the reader needs it most. -->
+  <String Id="JtExitDialogText" Value="SNMPv2c はこのまま使用できます。SNMPv3 (SHA-256 + AES-128、authPriv) にも対応していますが、パスフレーズをインストーラーに渡してはならないため、設定はインストール後に行います。インストール先フォルダーで &quot;jt-snmpd.exe user add librenms&quot; を実行し、サービスを再起動してください。詳しい手順: https://jasoncheng7115.github.io/jt-snmpd/snmpv3_ja.html" />
+
+  <String Id="JtDowngradeError" Value="すでに新しいバージョンの jt-snmpd がインストールされています。" />
+  <String Id="JtRequireOs" Value="Windows 10 / Server 2016 以降が必要です。" />
+  <String Id="JtRequireAdmin" Value="jt-snmpd のインストールには管理者権限が必要です。" />
+  <String Id="JtRequireNetworks" Value="管理ネットワークの指定が必要です。例: msiexec /i jt-snmpd.msi /qn MANAGEMENTNETWORKS=10.0.0.0/24" />
+
+</WixLocalization>
