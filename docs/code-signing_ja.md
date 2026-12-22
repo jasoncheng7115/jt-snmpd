@@ -50,8 +50,8 @@ Authenticode 署名は 2 つのことを保証します。ファイルが名前�
 
 ```powershell
 # CLI - run in the folder containing both files
-Get-FileHash .\jt-snmpd-1.1.3-x64.msi -Algorithm SHA256
-Get-Content  .\jt-snmpd-1.1.3-x64.msi.sha256
+Get-FileHash .\jt-snmpd-1.1.4-x64.msi -Algorithm SHA256
+Get-Content  .\jt-snmpd-1.1.4-x64.msi.sha256
 ```
 
 2 つの値は、大文字小文字の違いを除いて一致しなければなりません。**一致しない場合は中止して
@@ -69,7 +69,7 @@ SmartScreen を発動させるのはこの印です。ハッシュを検証し�
 
 ```powershell
 # CLI
-Unblock-File .\jt-snmpd-1.1.3-x64.msi
+Unblock-File .\jt-snmpd-1.1.4-x64.msi
 ```
 
 GUI での操作は、右クリック → **プロパティ** → 全般タブ下部の **許可する** にチェックです。
@@ -135,7 +135,7 @@ Windows Defender Application Control または AppLocker を強制している�
 
 ```powershell
 # CLI - the paths a rule has to cover
-.\jt-snmpd-1.1.3-x64.msi
+.\jt-snmpd-1.1.4-x64.msi
 C:\Program Files\jt-snmpd\jt-snmpd.exe
 ```
 
@@ -168,9 +168,9 @@ Merge-CIPolicy -PolicyPaths .\existing.xml,.\jt-snmpd.xml -OutputFilePath .\merg
 # CLI
 signtool sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 `
   /f your-code-signing.pfx /p <password> `
-  .\jt-snmpd-1.1.3-x64.msi
+  .\jt-snmpd-1.1.4-x64.msi
 
-signtool verify /pa /v .\jt-snmpd-1.1.3-x64.msi
+signtool verify /pa /v .\jt-snmpd-1.1.4-x64.msi
 ```
 
 署名する**前に**、公開されている値と SHA-256 を照合してください。署名はファイルを書き換えるため、

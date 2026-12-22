@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+---
+
+## [1.1.4] - 2026-12-22
+
 ### Added
 
 - **A Japanese installer, and the documentation in Japanese.** Each release now
@@ -39,6 +43,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   There is also no separate script to sign any more.
 
 ### Fixed
+
+- **pyasn1 0.6.5, which fixes four denial-of-service vulnerabilities**
+  (CVE-2026-119194, CVE-2026-119195, CVE-2026-119196 and CVE-2026-119197).
+  pyasn1 decodes the SNMP packets the agent receives, and a crafted packet could
+  make it use processor time out of proportion to its size. The agent was
+  exposed only slightly: packets over 4096 bytes, and packets from outside the
+  management networks, are dropped before they reach pyasn1, and the worst
+  packet that still got through took about 24 ms in our measurement. The bytes
+  the agent sends are unchanged.
 
 - **The agent could stop answering SNMP for good, with the service still
   Running and nothing in the log.** On Windows, Python's asyncio stops
