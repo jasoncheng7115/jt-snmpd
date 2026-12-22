@@ -86,6 +86,17 @@ class Proto(asyncio.DatagramProtocol):
             self.rearm(self.transport)
 
 
+def _drive(coro):
+    """Run on a selector loop on every platform.
+
+    The fake proactor replaces loop._proactor. On Windows the default loop is
+    itself a proactor loop, so the fake would also be handed the loop's own
+    self-pipe reads and its close(), and the test would fail on Windows only.
+    """
+    with asyncio.Runner(loop_factory=asyncio.SelectorEventLoop) as runner:
+        return runner.run(coro)
+
+
 async def _run(proto):
     loop = asyncio.get_running_loop()
     loop._proactor = FakeProactor()
@@ -124,7 +135,7 @@ def test_cpython_stops_receiving_after_one_error_without_the_fix():
     """The failure, reproduced on CPython's own class. If a future Python stops
     doing this, the test says so, and the workaround can be reconsidered."""
     proto = Proto(rearm=None)
-    pending = asyncio.run(_run(proto))
+    pending = _drive(_run(proto))
     assert proto.got == [b"one"] and len(proto.errors) == 1
     assert not pending, (
         "CPython now queues the next receive after an error by itself; "
@@ -134,7 +145,7 @@ def test_cpython_stops_receiving_after_one_error_without_the_fix():
 def test_the_agent_keeps_receiving_after_an_error():
     rearm = _function("_rearm_proactor_reading")
     proto = Proto(rearm=rearm)
-    pending = asyncio.run(_run(proto))
+    pending = _drive(_run(proto))
     assert pending, "no receive was queued after the error: the agent would go deaf"
     assert proto.got == [b"one", b"two"]
 

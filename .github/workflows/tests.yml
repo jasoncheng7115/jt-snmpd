@@ -86,6 +86,24 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements-build.txt
 
+      - name: Run tests on Windows
+        # release.yml runs the suite on Windows, and this workflow used to run it
+        # on Linux only, so a test that fails on Windows alone was first seen
+        # after the tag was pushed. That happened with v1.1.4. FAILED lines go
+        # first: GitHub keeps ten annotations per step.
+        shell: pwsh
+        run: |
+          $out = python -m pytest tests/ -q --tb=line 2>&1 | Out-String
+          $code = $LASTEXITCODE
+          Write-Host $out
+          if ($code -ne 0) {
+            foreach ($line in ($out -split "`n")) {
+              $t = $line.Trim()
+              if ($t -match '^(FAILED|ERROR)\s+tests' -or $t -match '^\d+ failed') { Write-Host "::error::$t" }
+            }
+            exit 1
+          }
+
       - name: Confirm the generated wizard assets are current
         # banner.bmp, dialog.bmp and license.rtf are committed, and generated
         # from docs/brand/icon-512.png and LICENSE. If either source changes and
